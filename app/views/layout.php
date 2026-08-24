@@ -273,7 +273,7 @@ $isContact = str_starts_with($currentPath, '/contact');
         }
 
         .footer-upper {
-            padding-bottom: 28px;
+            padding-bottom: 12px;
         }
 
         .footer-grid {
@@ -315,7 +315,7 @@ $isContact = str_starts_with($currentPath, '/contact');
         }
 
         .footer-brand-box img {
-            height: clamp(96px, 9.5vw, 118px);
+            height: clamp(112px, 11.5vw, 148px);
             width: auto;
             max-width: 100%;
             object-fit: contain;
@@ -428,8 +428,8 @@ $isContact = str_starts_with($currentPath, '/contact');
         .footer-ribbon {
             display: block;
             width: 100%;
-            height: 2px;
-            margin-top: 60px;
+            height: 10px;
+            margin-top: 16px;
             flex-shrink: 0;
             background: linear-gradient(90deg, #00a5e7 0 32%, #ffd100 32% 64%, #ce1126 64% 100%);
         }
@@ -676,7 +676,7 @@ $isContact = str_starts_with($currentPath, '/contact');
             }
 
             .footer-brand-col .footer-brand-box img {
-                height: clamp(80px, 17vw, 96px);
+                height: clamp(92px, 18vw, 112px);
             }
 
             .footer-brand-col .footer-contact-row {
