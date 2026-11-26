@@ -1,25 +1,45 @@
 <?php
-// Configuration MySQL pour l'environnement en ligne
+require_once __DIR__ . '/../app/bootstrap.php';
+
+/**
+ * Connexion MySQL (PDO).
+ * Les identifiants sont lus dans config/config.local.php ou les variables d'environnement :
+ * ils ne doivent JAMAIS etre ecrits dans ce fichier.
+ */
 class Database {
+    /** Incrementer pour rejouer la creation du schema / des index au prochain appel. */
+    private const SCHEMA_VERSION = 2;
+
     private static $instance = null;
     private $pdo;
 
     private function __construct() {
-        try {
-            $host = '127.0.0.1';
-            $port = '3306';
-            $db = 'u223322817_mini';
-            $user = 'u223322817_mini';
-            $pass = 'Fratlas@1997';
+        $host = (string) Config::get('db.host', '127.0.0.1');
+        $port = (string) Config::get('db.port', '3306');
+        $db = (string) Config::get('db.name', '');
+        $user = (string) Config::get('db.user', '');
+        $pass = (string) Config::get('db.pass', '');
 
-            $dsn = "mysql:host=$host;port=$port;dbname=$db;charset=utf8mb4";
-            $this->pdo = new PDO($dsn, $user, $pass);
-            $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-            $this->createTables();
-        } catch (PDOException $e) {
-            throw new RuntimeException("Erreur MySQL: " . $e->getMessage(), 0, $e);
+        if ($db === '' || $user === '') {
+            throw new RuntimeException('Base de donnees non configuree (config/config.local.php manquant).');
         }
+
+        try {
+            $dsn = "mysql:host=$host;port=$port;dbname=$db;charset=utf8mb4";
+            $this->pdo = new PDO($dsn, $user, $pass, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_EMULATE_PREPARES => false,
+                PDO::ATTR_STRINGIFY_FETCHES => false,
+                PDO::ATTR_TIMEOUT => 5,
+            ]);
+        } catch (PDOException $e) {
+            // Le detail (hote, utilisateur...) va dans le journal, jamais a l'ecran.
+            error_log('[' . date('c') . '] Connexion MySQL impossible: ' . $e->getMessage());
+            throw new RuntimeException('Connexion a la base de donnees impossible.', 0, $e);
+        }
+
+        $this->ensureSchema();
     }
 
     public static function getInstance() {
@@ -33,53 +53,71 @@ class Database {
         return $this->pdo;
     }
 
-    private function createTables() {
-        $sql = "
-        CREATE TABLE IF NOT EXISTS projects (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            category VARCHAR(100) NOT NULL,
-            title VARCHAR(255) NOT NULL,
-            description TEXT NOT NULL,
-            status VARCHAR(50) NOT NULL,
-            image_url VARCHAR(500),
-            update_date VARCHAR(100),
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-        CREATE TABLE IF NOT EXISTS admin_users (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            username VARCHAR(100) UNIQUE NOT NULL,
-            password VARCHAR(255) NOT NULL,
-            email VARCHAR(100),
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-        CREATE TABLE IF NOT EXISTS content_items (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            content_type VARCHAR(30) NOT NULL,
-            section_key VARCHAR(120) DEFAULT NULL,
-            badge_text VARCHAR(120) DEFAULT NULL,
-            title VARCHAR(255) NOT NULL,
-            description TEXT NOT NULL,
-            image_url VARCHAR(500) DEFAULT NULL,
-            link_url VARCHAR(500) DEFAULT NULL,
-            meta_text VARCHAR(120) DEFAULT NULL,
-            icon_class VARCHAR(50) DEFAULT NULL,
-            file_url VARCHAR(500) DEFAULT NULL,
-            display_order INT NOT NULL DEFAULT 0,
-            is_active TINYINT(1) NOT NULL DEFAULT 1,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-        ";
-
-        $this->pdo->exec($sql);
-
-        $stmt = $this->pdo->query("SELECT COUNT(*) FROM admin_users");
-        if ($stmt->fetchColumn() == 0) {
-            $adminPassword = password_hash('admin123', PASSWORD_BCRYPT);
-            $this->pdo->exec("INSERT INTO admin_users (username, password, email) VALUES ('admin', '$adminPassword', 'admin@ministere.cd')");
+    /**
+     * Le schema n'est verifie qu'une seule fois (fichier temoin dans storage/cache),
+     * au lieu de lancer CREATE TABLE + 3 COUNT(*) a chaque visite.
+     */
+    private function ensureSchema() {
+        $flag = APP_ROOT . '/storage/cache/schema_v' . self::SCHEMA_VERSION . '.ok';
+        if (is_file($flag)) {
+            return;
         }
+
+        $this->createTables();
+        $this->createIndexes();
+
+        if (!is_dir(dirname($flag))) {
+            @mkdir(dirname($flag), 0750, true);
+        }
+        @file_put_contents($flag, date('c'));
+    }
+
+    private function createTables() {
+        $statements = [
+            "CREATE TABLE IF NOT EXISTS projects (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                category VARCHAR(100) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                description TEXT NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                image_url VARCHAR(500),
+                update_date VARCHAR(100),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
+            "CREATE TABLE IF NOT EXISTS admin_users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(100) UNIQUE NOT NULL,
+                password VARCHAR(255) NOT NULL,
+                email VARCHAR(100),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
+            "CREATE TABLE IF NOT EXISTS content_items (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                content_type VARCHAR(30) NOT NULL,
+                section_key VARCHAR(120) DEFAULT NULL,
+                badge_text VARCHAR(120) DEFAULT NULL,
+                title VARCHAR(255) NOT NULL,
+                description TEXT NOT NULL,
+                image_url VARCHAR(500) DEFAULT NULL,
+                link_url VARCHAR(500) DEFAULT NULL,
+                meta_text VARCHAR(120) DEFAULT NULL,
+                icon_class VARCHAR(50) DEFAULT NULL,
+                file_url VARCHAR(500) DEFAULT NULL,
+                display_order INT NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        ];
+
+        foreach ($statements as $sql) {
+            $this->pdo->exec($sql);
+        }
+
+        // Plus de compte "admin / admin123" cree automatiquement :
+        // creez le compte avec  php bin/admin-password.php <utilisateur>
 
         $stmt = $this->pdo->query("SELECT COUNT(*) FROM projects");
         if ($stmt->fetchColumn() == 0) {
@@ -89,6 +127,24 @@ class Database {
         $stmt = $this->pdo->query("SELECT COUNT(*) FROM content_items");
         if ($stmt->fetchColumn() == 0) {
             $this->insertSampleContent();
+        }
+    }
+
+    /** Index pour accelerer les listes publiques (ignores s'ils existent deja). */
+    private function createIndexes() {
+        $indexes = [
+            "CREATE INDEX idx_content_type_active_order ON content_items (content_type, is_active, display_order)",
+            "CREATE INDEX idx_projects_created ON projects (created_at)",
+        ];
+        foreach ($indexes as $sql) {
+            try {
+                $this->pdo->exec($sql);
+            } catch (PDOException $e) {
+                // 1061 = index deja present : normal.
+                if ((int) ($e->errorInfo[1] ?? 0) !== 1061) {
+                    error_log('[' . date('c') . '] Index: ' . $e->getMessage());
+                }
+            }
         }
     }
 

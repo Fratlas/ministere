@@ -18,9 +18,12 @@ class Project {
         }
 
         try {
-            $stmt = $this->db->query("SELECT * FROM projects ORDER BY created_at DESC");
-            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+            return Cache::remember('projects:all', function () {
+                $stmt = $this->db->query("SELECT * FROM projects ORDER BY created_at DESC");
+                return $stmt->fetchAll(PDO::FETCH_ASSOC);
+            });
         } catch (Throwable $e) {
+            error_log('[' . date('c') . '] Project::getAllProjects: ' . $e->getMessage());
             return $this->fallbackProjects();
         }
     }
@@ -37,8 +40,8 @@ class Project {
         }
 
         $stmt = $this->db->prepare("SELECT * FROM projects WHERE id = ?");
-        $stmt->execute([$id]);
-        return $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt->execute([(int) $id]);
+        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
     public function addProject($data) {
@@ -47,7 +50,9 @@ class Project {
         }
 
         $stmt = $this->db->prepare("INSERT INTO projects (category, title, description, status, image_url, update_date) VALUES (?, ?, ?, ?, ?, ?)");
-        return $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $data['image_url'], $data['update_date']]);
+        $ok = $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $data['image_url'], $data['update_date']]);
+        Cache::flush();
+        return $ok;
     }
 
     public function updateProject($id, $data) {
@@ -56,7 +61,9 @@ class Project {
         }
 
         $stmt = $this->db->prepare("UPDATE projects SET category = ?, title = ?, description = ?, status = ?, image_url = ?, update_date = ? WHERE id = ?");
-        return $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $data['image_url'], $data['update_date'], $id]);
+        $ok = $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $data['image_url'], $data['update_date'], (int) $id]);
+        Cache::flush();
+        return $ok;
     }
 
     public function deleteProject($id) {
@@ -65,7 +72,9 @@ class Project {
         }
 
         $stmt = $this->db->prepare("DELETE FROM projects WHERE id = ?");
-        return $stmt->execute([$id]);
+        $ok = $stmt->execute([(int) $id]);
+        Cache::flush();
+        return $ok;
     }
 
     public function getProjectsByStatus($status) {

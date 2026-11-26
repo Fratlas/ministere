@@ -1,9 +1,27 @@
-RewriteEngine On
+# Dossier des ressources publiques (CSS, JS, images, documents)
+Options -Indexes -ExecCGI
 
-# Serve existing files and directories directly
-RewriteCond %{REQUEST_FILENAME} -f [OR]
-RewriteCond %{REQUEST_FILENAME} -d
-RewriteRule ^ - [L]
+<IfModule mod_rewrite.c>
+    RewriteEngine On
 
-# Route clean URLs to the PHP front controller
-RewriteRule ^ index.php [L]
+    # Aucun script ne doit s'executer ici (protection des uploads)
+    RewriteRule \.(php\d?|phtml|phar|pht|phps|cgi|pl|py|asp|aspx|jsp|sh|htaccess)$ - [F,L,NC]
+
+    # Images WebP automatiques si le navigateur les accepte (fichier "nom.png.webp" a cote de l'original)
+    RewriteCond %{HTTP_ACCEPT} image/webp
+    RewriteCond %{REQUEST_FILENAME} \.(jpe?g|png)$ [NC]
+    RewriteCond %{REQUEST_FILENAME}.webp -f
+    RewriteRule ^(.+)\.(jpe?g|png)$ $1.$2.webp [T=image/webp,E=WEBP:1,L]
+</IfModule>
+
+<FilesMatch "\.(php\d?|phtml|phar|pht|phps|cgi|pl|py|asp|aspx|jsp|sh)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header append Vary Accept env=WEBP
+    Header append Vary Accept env=REDIRECT_WEBP
+</IfModule>

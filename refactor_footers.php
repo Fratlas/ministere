@@ -1,4 +1,7 @@
 <?php
+// Script de maintenance : executable uniquement en ligne de commande (php refactor_footers.php).
+require_once __DIR__ . '/app/bootstrap.php';
+cli_only();
 $htmlFiles = ['index.html', 'about.html', 'contact.html', 'documents.html', 'realisations.html', 'projets.php', 'detail.php', 'app/views/home.php', 'app/views/layout.php'];
 $newFooter = <<<'EOD'
 <footer class="main-footer">

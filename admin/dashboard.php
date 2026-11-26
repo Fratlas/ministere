@@ -1,94 +1,122 @@
 <?php
-session_start();
-require_once '../config/database.php';
-require_once 'upload_handler.php';
+require_once __DIR__ . '/../app/bootstrap.php';
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/upload_handler.php';
 
-if (!isset($_SESSION['admin_id'])) {
-    header('Location: index.php');
-    exit;
-}
+Security::requireAdmin();
 
 $db = Database::getInstance();
 $conn = $db->getConnection();
 $uploadHandler = new ImageUploadHandler();
 
-$action = $_GET['action'] ?? 'list';
+$allowedActions = ['list', 'add', 'edit'];
+$action = (string) ($_GET['action'] ?? 'list');
+if (!in_array($action, $allowedActions, true)) {
+    $action = 'list';
+}
 $message = '';
 $error = '';
+$allowedStatuses = ['En cours', 'Termine', 'Planifie'];
 
 function h($value) {
     return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
+/** Lit et valide les champs du formulaire projet. */
+function dashboard_project_input(array $allowedStatuses): array {
+    $data = [
+        'category' => Security::text($_POST['category'] ?? '', 100),
+        'title' => Security::text($_POST['title'] ?? '', 255),
+        'description' => Security::text($_POST['description'] ?? '', 20000),
+        'status' => Security::text($_POST['status'] ?? '', 50),
+        'update_date' => Security::text($_POST['update_date'] ?? '', 100),
+    ];
+    if ($data['title'] === '' || $data['category'] === '' || $data['description'] === '') {
+        throw new InvalidArgumentException('Titre, catégorie et description sont obligatoires.');
+    }
+    if (!in_array($data['status'], $allowedStatuses, true)) {
+        throw new InvalidArgumentException('Statut invalide.');
+    }
+    return $data;
+}
+
+// Toute requete POST de cette page doit porter un jeton CSRF valide.
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    Security::verifyCsrf();
+}
+
 // Traiter l'upload d'image si présent
 $image_url = '';
-$image_url_from_form = $_POST['image_url'] ?? '';
-
-if (isset($_FILES['image_file']) && $_FILES['image_file']['size'] > 0) {
-    $upload_result = $uploadHandler->handleUpload($_FILES['image_file']);
-    if ($upload_result['success']) {
-        $image_url = $upload_result['url'];
-    } else {
-        $error = $upload_result['error'];
-    }
-} else if ($image_url_from_form) {
-    // Utiliser l'URL du formulaire si aucun fichier n'a été uploadé
-    $image_url = $image_url_from_form;
-}
-
-// ADD PROJECT
-if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    if ($error) {
-        $error = 'Erreur lors de l\'upload: ' . $error;
-    } else {
-        $stmt = $conn->prepare("INSERT INTO projects (category, title, description, status, image_url, update_date) VALUES (?, ?, ?, ?, ?, ?)");
-        $stmt->execute([
-            $_POST['category'],
-            $_POST['title'],
-            $_POST['description'],
-            $_POST['status'],
-            $image_url,
-            $_POST['update_date']
-        ]);
-        $message = 'Projet ajoute avec succes';
-        $action = 'list';
-    }
-}
-
-// EDIT PROJECT
-if ($action === 'edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    if ($error) {
-        $error = 'Erreur lors de l\'upload: ' . $error;
-    } else {
-        // Si une nouvelle image est uploadée, utiliser son URL. Sinon, garder l'ancienne
-        if (!$image_url) {
-            // Récupérer l'image existante si aucune nouvelle n'est fournie
-            $stmt = $conn->prepare("SELECT image_url FROM projects WHERE id = ?");
-            $stmt->execute([$_POST['id']]);
-            $existing = $stmt->fetch(PDO::FETCH_ASSOC);
-            $image_url = $existing['image_url'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $image_url_from_form = Security::safeUrl($_POST['image_url'] ?? '');
+    if (isset($_FILES['image_file']) && ($_FILES['image_file']['size'] ?? 0) > 0) {
+        $upload_result = $uploadHandler->handleUpload($_FILES['image_file']);
+        if ($upload_result['success']) {
+            $image_url = $upload_result['url'];
+        } else {
+            $error = $upload_result['error'];
         }
-        
-        $stmt = $conn->prepare("UPDATE projects SET category=?, title=?, description=?, status=?, image_url=?, update_date=? WHERE id=?");
-        $stmt->execute([
-            $_POST['category'],
-            $_POST['title'],
-            $_POST['description'],
-            $_POST['status'],
-            $image_url,
-            $_POST['update_date'],
-            $_POST['id']
-        ]);
-        $message = 'Projet modifie avec succes';
-        $action = 'list';
+    } elseif ($image_url_from_form !== '') {
+        // Utiliser l'URL du formulaire si aucun fichier n'a été uploadé
+        $image_url = $image_url_from_form;
+    } elseif (trim((string) ($_POST['image_url'] ?? '')) !== '') {
+        $error = 'URL d\'image invalide (seules les adresses http(s) ou les chemins du site sont acceptés).';
     }
 }
 
-// DELETE PROJECT
-if (isset($_GET['delete'])) {
-    $stmt = $conn->prepare("DELETE FROM projects WHERE id=?");
-    $stmt->execute([$_GET['delete']]);
+// DELETE PROJECT (POST + CSRF uniquement)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
+    $stmt = $conn->prepare("DELETE FROM projects WHERE id = ?");
+    $stmt->execute([Security::int($_POST['delete_id'], 1)]);
+    Cache::flush();
+    Security::log('admin-delete-project', ['id' => Security::int($_POST['delete_id'], 1), 'user' => $_SESSION['admin_username'] ?? '']);
     $message = 'Projet supprime';
+    $action = 'list';
+}
+// ADD PROJECT
+elseif ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($error) {
+        $error = 'Erreur lors de l\'upload: ' . $error;
+    } else {
+        try {
+            $data = dashboard_project_input($allowedStatuses);
+            $stmt = $conn->prepare("INSERT INTO projects (category, title, description, status, image_url, update_date) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $image_url, $data['update_date']]);
+            Cache::flush();
+            $message = 'Projet ajoute avec succes';
+            $action = 'list';
+        } catch (InvalidArgumentException $e) {
+            $error = $e->getMessage();
+        }
+    }
+}
+// EDIT PROJECT
+elseif ($action === 'edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $projectId = Security::int($_POST['id'] ?? 0, 0);
+    if ($error) {
+        $error = 'Erreur lors de l\'upload: ' . $error;
+    } elseif ($projectId < 1) {
+        $error = 'Projet invalide.';
+    } else {
+        try {
+            $data = dashboard_project_input($allowedStatuses);
+            // Si une nouvelle image est uploadée, utiliser son URL. Sinon, garder l'ancienne
+            if (!$image_url) {
+                $stmt = $conn->prepare("SELECT image_url FROM projects WHERE id = ?");
+                $stmt->execute([$projectId]);
+                $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+                $image_url = $existing['image_url'] ?? '';
+            }
+
+            $stmt = $conn->prepare("UPDATE projects SET category=?, title=?, description=?, status=?, image_url=?, update_date=? WHERE id=?");
+            $stmt->execute([$data['category'], $data['title'], $data['description'], $data['status'], $image_url, $data['update_date'], $projectId]);
+            Cache::flush();
+            $message = 'Projet modifie avec succes';
+            $action = 'list';
+        } catch (InvalidArgumentException $e) {
+            $error = $e->getMessage();
+        }
+    }
 }
 
 $stmt = $conn->query("SELECT * FROM projects ORDER BY created_at DESC");
@@ -97,7 +125,7 @@ $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
 $editProject = null;
 if ($action === 'edit' && isset($_GET['id'])) {
     $stmt = $conn->prepare("SELECT * FROM projects WHERE id=?");
-    $stmt->execute([$_GET['id']]);
+    $stmt->execute([Security::int($_GET['id'], 1)]);
     $editProject = $stmt->fetch(PDO::FETCH_ASSOC);
 }
 
@@ -417,7 +445,7 @@ $displayProjects = $projects;
                 <a href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <hr class="border-light opacity-25 my-4">
-                <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
+                <a href="index.php?logout=1&amp;_token=<?php echo h(Security::csrfToken()); ?>"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 
             <div class="col-lg-9 col-xl-10 content">
@@ -538,7 +566,11 @@ $displayProjects = $projects;
                                             <td><?php echo h($project['update_date']); ?></td>
                                             <td class="text-end">
                                                 <a href="dashboard.php?action=edit&id=<?php echo (int) $project['id']; ?>" class="btn btn-sm btn-warning text-white"><i class="bi bi-pencil"></i></a>
-                                                <a href="dashboard.php?delete=<?php echo (int) $project['id']; ?>" class="btn btn-sm btn-danger" onclick="return confirm('Confirmer ?')"><i class="bi bi-trash"></i></a>
+                                                <form method="POST" action="dashboard.php" class="d-inline" onsubmit="return confirm('Confirmer ?')">
+                                                    <?php echo Security::csrfField(); ?>
+                                                    <input type="hidden" name="delete_id" value="<?php echo (int) $project['id']; ?>">
+                                                    <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i></button>
+                                                </form>
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>
@@ -557,6 +589,7 @@ $displayProjects = $projects;
                             <a href="dashboard.php" class="btn btn-outline-secondary rounded-pill">Retour</a>
                         </div>
                         <form method="POST" enctype="multipart/form-data">
+                            <?php echo Security::csrfField(); ?>
                             <div class="row">
                                 <div class="col-md-6">
                                     <div class="mb-3">
@@ -619,6 +652,7 @@ $displayProjects = $projects;
                             <a href="dashboard.php" class="btn btn-outline-secondary rounded-pill">Retour</a>
                         </div>
                         <form method="POST" enctype="multipart/form-data">
+                            <?php echo Security::csrfField(); ?>
                             <input type="hidden" name="id" value="<?php echo (int) $editProject['id']; ?>">
                             <div class="row">
                                 <div class="col-md-6">

@@ -1,4 +1,8 @@
 <?php
+// Script de maintenance : executable uniquement en ligne de commande (php seeder_realisations_dgda.php).
+require_once __DIR__ . '/app/bootstrap.php';
+cli_only();
+register_shutdown_function([Cache::class, "flush"]);
 // filepath: d:\ministre\seeder_realisations_dgda.php
 require_once __DIR__ . '/config/database.php';
 

@@ -1,13 +1,10 @@
 <?php
-session_start();
-require_once '../config/database.php';
-require_once '../app/models/ContentItem.php';
-require_once 'file_upload_handler.php';
+require_once __DIR__ . '/../app/bootstrap.php';
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../app/models/ContentItem.php';
+require_once __DIR__ . '/file_upload_handler.php';
 
-if (!isset($_SESSION['admin_id'])) {
-    header('Location: index.php');
-    exit;
-}
+Security::requireAdmin();
 
 $sections = [
     'articles' => [
@@ -96,7 +93,7 @@ for ($year = (int) date('Y'); $year >= 2015; $year--) {
 }
 $documentYears[] = 'Archives';
 
-$sectionKey = $_GET['section'] ?? 'articles';
+$sectionKey = (string) ($_GET['section'] ?? 'articles');
 if (!isset($sections[$sectionKey])) {
     $sectionKey = 'articles';
 }
@@ -107,8 +104,13 @@ $fileUploadHandler = new FileUploadHandler();
 $message = '';
 $error = '';
 
-if (isset($_GET['delete'])) {
-    $itemId = (int) $_GET['delete'];
+// Toute requete POST de cette page doit porter un jeton CSRF valide.
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    Security::verifyCsrf();
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
+    $itemId = Security::int($_POST['delete_id'], 1);
     $item = $contentModel->getById($itemId);
 
     if (!$item || $item['content_type'] !== $config['type']) {
@@ -120,13 +122,13 @@ if (isset($_GET['delete'])) {
         }
 
         $contentModel->delete($itemId, $config['type']);
+        Security::log('admin-delete-content', ['id' => $itemId, 'type' => $config['type'], 'user' => $_SESSION['admin_username'] ?? '']);
         $message = 'Contenu supprime avec succes.';
     }
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $file_url = '';
-    
+    $isEdit = (($_POST['form_mode'] ?? 'create') === 'edit') && Security::int($_POST['id'] ?? 0) > 0;
+
     // Traiter l'upload de fichier si présent et c'est la section documents
     if ($sectionKey === 'documents' && isset($_FILES['document_file']) && $_FILES['document_file']['size'] > 0) {
         $upload_result = $fileUploadHandler->handleUpload($_FILES['document_file']);
@@ -135,21 +137,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $error = 'Erreur lors de l\'upload du fichier: ' . $upload_result['error'];
         }
-    } else if (!empty($_POST['file_url'])) {
-        // Utiliser le fichier existant si aucun nouveau fichier n'a été uploadé
-        $file_url = $_POST['file_url'];
     }
+    // NB : le champ cache "file_url" du formulaire n'est plus jamais pris en compte
+    // (il permettait de pointer vers n'importe quel fichier du serveur, puis de le supprimer).
+    // En edition, le fichier existant est relu depuis la base de donnees plus bas.
     
     if (!$error) {
-        $sectionValue = trim($_POST['section_key'] ?? '');
-        $badgeValue = trim($_POST['badge_text'] ?? '');
+        $sectionValue = Security::text($_POST['section_key'] ?? '', 120);
+        $badgeValue = Security::text($_POST['badge_text'] ?? '', 120);
 
         if ($sectionKey === 'documents') {
             $categoryConfig = $documentCategories[$sectionValue] ?? null;
             if ($categoryConfig && ($categoryConfig['mode'] ?? '') === 'year') {
-                $badgeValue = trim($_POST['doc_year'] ?? '');
+                $badgeValue = Security::text($_POST['doc_year'] ?? '', 120);
             } elseif ($categoryConfig) {
-                $badgeValue = trim($_POST['doc_type'] ?? '');
+                $badgeValue = Security::text($_POST['doc_type'] ?? '', 120);
             }
         }
 
@@ -157,29 +159,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'content_type' => $config['type'],
             'section_key' => $sectionValue,
             'badge_text' => $badgeValue,
-            'title' => trim($_POST['title'] ?? ''),
-            'description' => trim($_POST['description'] ?? ''),
-            'image_url' => trim($_POST['image_url'] ?? ''),
-            'link_url' => trim($_POST['link_url'] ?? ''),
-            'meta_text' => trim($_POST['meta_text'] ?? ''),
-            'icon_class' => trim($_POST['icon_class'] ?? ''),
+            'title' => Security::text($_POST['title'] ?? '', 255),
+            'description' => Security::text($_POST['description'] ?? '', 20000),
+            'image_url' => Security::safeUrl($_POST['image_url'] ?? ''),
+            'link_url' => Security::safeUrl($_POST['link_url'] ?? ''),
+            'meta_text' => Security::text($_POST['meta_text'] ?? '', 120),
+            'icon_class' => preg_replace('/[^a-zA-Z0-9 _\-]/', '', Security::text($_POST['icon_class'] ?? '', 50)),
             'file_url' => $file_url,
-            'display_order' => (int) ($_POST['display_order'] ?? 0),
+            'display_order' => Security::int($_POST['display_order'] ?? 0, -100000, 100000),
             'is_active' => isset($_POST['is_active']) ? 1 : 0
         ];
 
-        if (($_POST['form_mode'] ?? 'create') === 'edit' && !empty($_POST['id'])) {
-            $itemId = (int) $_POST['id'];
+        if ($payload['title'] === '') {
+            $error = 'Le titre est obligatoire.';
+        } elseif ($isEdit) {
+            $itemId = Security::int($_POST['id'], 1);
+            $existing = $contentModel->getById($itemId);
+            if (!$existing || ($existing['content_type'] ?? '') !== $config['type']) {
+                $error = 'Contenu introuvable pour cette section.';
+            } else {
             // Si on édite et qu'aucun nouveau fichier n'a été uploadé, garder l'ancien
-            if (!$file_url && !empty($_POST['id'])) {
-                $existing = $contentModel->getById($itemId);
+            if (!$file_url) {
                 $payload['file_url'] = $existing['file_url'] ?? null;
+            } elseif (!empty($existing['file_url']) && $existing['file_url'] !== $file_url) {
+                // Nouveau fichier : supprimer l'ancien pour ne pas laisser de fichiers orphelins
+                $fileUploadHandler->deleteFile($existing['file_url']);
             }
             if (admin_uses_detail_page($config['type'])) {
                 $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
             }
             $contentModel->update($itemId, $payload);
             $message = 'Contenu mis a jour avec succes.';
+            }
         } else {
             $newId = $contentModel->create($payload);
             if ($newId && admin_uses_detail_page($config['type'])) {
@@ -195,7 +206,7 @@ $items = $contentModel->getAllByType($config['type'], false);
 $editItem = null;
 
 if (isset($_GET['edit'])) {
-    $candidate = $contentModel->getById((int) $_GET['edit']);
+    $candidate = $contentModel->getById(Security::int($_GET['edit'], 1));
     if ($candidate && $candidate['content_type'] === $config['type']) {
         $editItem = $candidate;
     }
@@ -296,7 +307,7 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                 <a class="<?php echo $sectionKey === 'realisations_dgrad' ? 'active' : ''; ?>" href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a class="<?php echo $sectionKey === 'realisations_autres' ? 'active' : ''; ?>" href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <hr class="border-light opacity-25">
-                <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
+                <a href="index.php?logout=1&amp;_token=<?php echo h(Security::csrfToken()); ?>"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 
             <div class="col-lg-9 col-xl-10 content-shell">
@@ -393,9 +404,11 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                                                     <a class="btn btn-sm btn-warning" href="content.php?section=<?php echo h($sectionKey); ?>&edit=<?php echo (int) $item['id']; ?>">
                                                         <i class="bi bi-pencil"></i>
                                                     </a>
-                                                    <a class="btn btn-sm btn-danger" href="content.php?section=<?php echo h($sectionKey); ?>&delete=<?php echo (int) $item['id']; ?>" onclick="return confirm('Supprimer cet element ?')">
-                                                        <i class="bi bi-trash"></i>
-                                                    </a>
+                                                    <form method="POST" action="content.php?section=<?php echo h($sectionKey); ?>" class="d-inline" onsubmit="return confirm('Supprimer cet element ?')">
+                                                        <?php echo Security::csrfField(); ?>
+                                                        <input type="hidden" name="delete_id" value="<?php echo (int) $item['id']; ?>">
+                                                        <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-trash"></i></button>
+                                                    </form>
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>
@@ -416,9 +429,9 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                             <?php endif; ?>
 
                             <form method="POST" enctype="multipart/form-data">
+                                <?php echo Security::csrfField(); ?>
                                 <input type="hidden" name="form_mode" value="<?php echo $editItem ? 'edit' : 'create'; ?>">
-                                <input type="hidden" name="id" value="<?php echo $editItem['id'] ?? ''; ?>">
-                                <input type="hidden" name="file_url" value="<?php echo h($editItem['file_url'] ?? ''); ?>">
+                                <input type="hidden" name="id" value="<?php echo (int) ($editItem['id'] ?? 0) ?: ''; ?>">
 
                                 <div class="mb-3">
                                     <label class="form-label"><?php echo h($config['section_label']); ?></label>

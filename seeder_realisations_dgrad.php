@@ -1,4 +1,8 @@
 <?php
+// Script de maintenance : executable uniquement en ligne de commande (php seeder_realisations_dgrad.php).
+require_once __DIR__ . '/app/bootstrap.php';
+cli_only();
+register_shutdown_function([Cache::class, "flush"]);
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/app/models/ContentItem.php';
 

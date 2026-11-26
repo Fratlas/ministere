@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../app/bootstrap.php';
 /**
  * Gestionnaire d'upload de fichiers pour l'admin
  * Permet l'upload de documents (PDF, Excel, Word)
@@ -15,6 +16,8 @@ class FileUploadHandler {
         if (!is_dir($this->upload_dir)) {
             mkdir($this->upload_dir, 0755, true);
         }
+        // Chemin canonique : evite les URL du type /admin/../public/... en base
+        $this->upload_dir = realpath($this->upload_dir) ?: $this->upload_dir;
     }
 
     /**
@@ -40,8 +43,8 @@ class FileUploadHandler {
         }
 
         // Vérifier l'extension
-        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, $this->allowed_extensions)) {
+        $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
+        if (!in_array($ext, $this->allowed_extensions, true)) {
             return ['success' => false, 'error' => 'Type de fichier non autorisé. Extensions acceptées: ' . implode(', ', $this->allowed_extensions)];
         }
 
@@ -63,22 +66,42 @@ class FileUploadHandler {
             'doc' => ['application/msword', 'application/x-msword'],
             'zip' => ['application/zip', 'application/x-zip-compressed']
         ];
+        // Les fichiers Office recents sont des archives ZIP : certains serveurs les detectent ainsi.
+        foreach (['xlsx', 'docx'] as $officeExt) {
+            $allowed_mimes[$officeExt][] = 'application/zip';
+            $allowed_mimes[$officeExt][] = 'application/octet-stream';
+        }
+        $allowed_mimes['doc'][] = 'application/CDFV2';
+        $allowed_mimes['xls'][] = 'application/CDFV2';
 
-        if (isset($allowed_mimes[$ext]) && !in_array($mime_type, $allowed_mimes[$ext])) {
+        // Controle strict : chaque extension doit correspondre a son type reel.
+        if (!isset($allowed_mimes[$ext]) || !in_array($mime_type, $allowed_mimes[$ext], true)) {
+            Security::log('upload-rejected', ['reason' => 'mime', 'ext' => $ext, 'mime' => (string) $mime_type]);
             return ['success' => false, 'error' => 'Le fichier n\'est pas un ' . strtoupper($ext) . ' valide'];
+        }
+
+        // Un PDF ne doit pas contenir de JavaScript ou d'actions automatiques.
+        if ($ext === 'pdf') {
+            $raw = (string) @file_get_contents($file['tmp_name'], false, null, 0, 20 * 1024 * 1024);
+            if (preg_match('~/(?:JavaScript|JS|Launch)\b~', $raw)) {
+                Security::log('upload-rejected', ['reason' => 'pdf-active-content']);
+                return ['success' => false, 'error' => 'Ce PDF contient du contenu actif (JavaScript) et a ete refuse'];
+            }
         }
 
         // Déplacer le fichier
         if (!move_uploaded_file($file['tmp_name'], $filepath)) {
             return ['success' => false, 'error' => 'Erreur lors de l\'upload du fichier'];
         }
+        @chmod($filepath, 0644);
+        Cache::flush();
 
         // Retourner l'URL relative
         $relative_path = str_replace('\\', '/', substr($filepath, strlen(dirname(__DIR__))));
         return [
             'success' => true,
             'url' => $relative_path,
-            'filename' => pathinfo($file['name'], PATHINFO_FILENAME),
+            'filename' => Security::text(pathinfo((string) $file['name'], PATHINFO_FILENAME), 150),
             'size' => $file['size']
         ];
     }
@@ -92,10 +115,16 @@ class FileUploadHandler {
             return ['success' => false, 'error' => 'Impossible de supprimer ce fichier'];
         }
 
-        // Construire le chemin local
-        $local_path = dirname(__DIR__) . $file_url;
+        // Construire le chemin local et verifier qu'il reste DANS le dossier d'upload
+        $local_path = realpath(dirname(__DIR__) . '/' . ltrim(parse_url((string) $file_url, PHP_URL_PATH) ?? '', '/'));
+        $base = realpath($this->upload_dir);
 
-        if (file_exists($local_path) && is_file($local_path)) {
+        if ($local_path === false || $base === false || !str_starts_with($local_path, $base . DIRECTORY_SEPARATOR)) {
+            Security::log('delete-rejected', ['path' => mb_substr((string) $file_url, 0, 200)]);
+            return ['success' => false, 'error' => 'Impossible de supprimer ce fichier'];
+        }
+
+        if (is_file($local_path)) {
             if (unlink($local_path)) {
                 return ['success' => true];
             }

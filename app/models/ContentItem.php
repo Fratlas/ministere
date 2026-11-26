@@ -17,16 +17,25 @@ class ContentItem {
             return $this->fallbackByType($contentType, $activeOnly);
         }
 
-        try {
+        $fetch = function () use ($contentType, $activeOnly) {
             $activeClause = $activeOnly ? " AND is_active = 1" : "";
             $stmt = $this->db->prepare("
                 SELECT * FROM content_items
                 WHERE content_type = ?" . $activeClause . "
                 ORDER BY display_order ASC, created_at DESC
             ");
-            $stmt->execute([$contentType]);
+            $stmt->execute([(string) $contentType]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        };
+
+        try {
+            // Le public lit depuis le cache ; l'admin ($activeOnly = false) lit toujours en direct.
+            if (!$activeOnly) {
+                return $fetch();
+            }
+            return Cache::remember('content:' . $contentType, $fetch);
         } catch (Throwable $e) {
+            error_log('[' . date('c') . '] ContentItem::getAllByType: ' . $e->getMessage());
             return $this->fallbackByType($contentType, $activeOnly);
         }
     }
@@ -43,8 +52,8 @@ class ContentItem {
         }
 
         $stmt = $this->db->prepare("SELECT * FROM content_items WHERE id = ?");
-        $stmt->execute([$id]);
-        return $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt->execute([(int) $id]);
+        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
     public function create($data) {
@@ -73,6 +82,7 @@ class ContentItem {
             $data['is_active'] ?? 1
         ]);
 
+        Cache::flush();
         return $ok ? (int) $this->db->lastInsertId() : false;
     }
 
@@ -87,7 +97,7 @@ class ContentItem {
             WHERE id = ? AND content_type = ?
         ");
 
-        return $stmt->execute([
+        $ok = $stmt->execute([
             $data['section_key'] ?? null,
             $data['badge_text'] ?? null,
             $data['title'],
@@ -99,9 +109,11 @@ class ContentItem {
             $data['file_url'] ?? null,
             $data['display_order'] ?? 0,
             $data['is_active'] ?? 1,
-            $id,
+            (int) $id,
             $data['content_type']
         ]);
+        Cache::flush();
+        return $ok;
     }
 
     public function delete($id, $contentType = null) {
@@ -111,11 +123,13 @@ class ContentItem {
 
         if ($contentType !== null) {
             $stmt = $this->db->prepare("DELETE FROM content_items WHERE id = ? AND content_type = ?");
-            return $stmt->execute([$id, $contentType]);
+            $ok = $stmt->execute([(int) $id, $contentType]);
+        } else {
+            $stmt = $this->db->prepare("DELETE FROM content_items WHERE id = ?");
+            $ok = $stmt->execute([(int) $id]);
         }
-
-        $stmt = $this->db->prepare("DELETE FROM content_items WHERE id = ?");
-        return $stmt->execute([$id]);
+        Cache::flush();
+        return $ok;
     }
 
     private function fallbackByType($contentType, $activeOnly = true) {

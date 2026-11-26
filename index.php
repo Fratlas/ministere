@@ -1,6 +1,7 @@
 <?php
 // Simple MVC Router
 
+require_once __DIR__ . '/app/bootstrap.php';
 require_once __DIR__ . '/config/database.php';
 
 function serveStaticPage($file) {
@@ -10,9 +11,7 @@ function serveStaticPage($file) {
         exit;
     }
 
-    http_response_code(404);
-    echo "Page not found";
-    exit;
+    Security::abort(404);
 }
 
 function loadPageController() {
@@ -25,7 +24,7 @@ function loadPageController() {
     return false;
 }
 
-$request = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?? $_SERVER['REQUEST_URI'];
+$request = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?? '/');
 $basePath = '/'; // Adjust if needed
 
 // Remove base path
@@ -55,8 +54,8 @@ switch ($controller) {
         $redirectPath = '/activites';
         if ($action === 'filter') {
             $redirectPath .= '/filter';
-        } elseif (is_numeric($action)) {
-            $redirectPath .= '/' . $action;
+        } elseif (ctype_digit((string) $action)) {
+            $redirectPath .= '/' . (int) $action;
         }
         $queryString = $_SERVER['QUERY_STRING'] ?? '';
         if ($queryString !== '') {
@@ -69,8 +68,8 @@ switch ($controller) {
         $controllerObj = new ProjectController();
         if ($action === 'filter') {
             $controllerObj->filter();
-        } elseif (is_numeric($action)) {
-            $controllerObj->show($action);
+        } elseif (ctype_digit((string) $action)) {
+            $controllerObj->show((int) $action);
         } else {
             $controllerObj->index();
         }
@@ -80,8 +79,8 @@ switch ($controller) {
         $controllerObj = new ProjectController();
         if ($action === 'filter') {
             $controllerObj->filter();
-        } elseif (is_numeric($action)) {
-            $controllerObj->show($action);
+        } elseif (ctype_digit((string) $action)) {
+            $controllerObj->show((int) $action);
         } else {
             $controllerObj->index();
         }
@@ -111,8 +110,7 @@ switch ($controller) {
             $controllerObj = new PageController();
             $controllerObj->realisations_dgda();
         } else {
-            http_response_code(404);
-            echo "Page not found";
+            Security::abort(404);
         }
         break;
     case 'realisations-dgrad':
@@ -137,8 +135,7 @@ switch ($controller) {
         $controllerObj->contact();
         break;
     default:
-        http_response_code(404);
-        echo "Page not found";
+        Security::abort(404);
         break;
 }
 ?>

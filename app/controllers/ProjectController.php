@@ -24,19 +24,17 @@ class ProjectController {
     }
 
     public function show($id) {
-        $project = $this->projectModel->getProjectById($id);
+        $project = $this->projectModel->getProjectById((int) $id);
         if (!$project) {
-            http_response_code(404);
-            echo "Activité introuvable";
-            return;
+            Security::abort(404, 'Activité introuvable');
         }
         require_once __DIR__ . '/../views/activite_detail.php';
     }
 
     public function filter() {
-        $status = $_GET['status'] ?? null;
-        $category = $_GET['category'] ?? null;
-        $search = $_GET['search'] ?? null;
+        $status = Security::text($_GET['status'] ?? '', 50) ?: null;
+        $category = Security::text($_GET['category'] ?? '', 100) ?: null;
+        $search = Security::text($_GET['search'] ?? '', 100) ?: null;
 
         $projects = $this->projectModel->getAllProjects();
 
@@ -64,7 +62,7 @@ class ProjectController {
     }
 
     private function renderListing(array $projects, bool $isFilter): void {
-        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $page = Security::int($_GET['page'] ?? 1, 1, 10000);
         $totalItems = count($projects);
         $totalPages = max(1, (int) ceil($totalItems / self::PER_PAGE));
         $page = min($page, $totalPages);
@@ -73,9 +71,9 @@ class ProjectController {
         $projectsPage = array_slice($projects, $offset, self::PER_PAGE);
 
         $queryParams = array_filter([
-            'search' => isset($_GET['search']) ? trim((string) $_GET['search']) : null,
-            'category' => $_GET['category'] ?? null,
-            'status' => $_GET['status'] ?? null,
+            'search' => Security::text($_GET['search'] ?? '', 100),
+            'category' => Security::text($_GET['category'] ?? '', 100),
+            'status' => Security::text($_GET['status'] ?? '', 50),
         ], function ($value) {
             return $value !== null && $value !== '';
         });

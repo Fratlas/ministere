@@ -1,0 +1,24 @@
+# Secrets : la vraie configuration reste uniquement sur le serveur
+config/config.local.php
+.env
+.env.*
+
+# Donnees generees par l'application
+storage/cache/*
+storage/ratelimit/*
+storage/logs/*
+!storage/**/.gitkeep
+
+# Fichiers envoyes depuis l'admin
+public/images/uploads/*
+!public/images/uploads/.gitkeep
+!public/images/uploads/.htaccess
+public/documents/uploads/*
+!public/documents/uploads/.gitkeep
+!public/documents/uploads/.htaccess
+
+# Journaux et outils locaux
+*.log
+node_modules/
+.DS_Store
+Thumbs.db
