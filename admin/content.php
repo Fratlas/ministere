@@ -126,12 +126,14 @@ if (isset($_GET['delete'])) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $file_url = '';
+    $uploadedSize = 0;
     
     // Traiter l'upload de fichier si présent et c'est la section documents
     if ($sectionKey === 'documents' && isset($_FILES['document_file']) && $_FILES['document_file']['size'] > 0) {
         $upload_result = $fileUploadHandler->handleUpload($_FILES['document_file']);
         if ($upload_result['success']) {
             $file_url = $upload_result['url'];
+            $uploadedSize = $upload_result['size'] ?? 0;
         } else {
             $error = 'Erreur lors de l\'upload du fichier: ' . $upload_result['error'];
         }
@@ -161,7 +163,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'description' => trim($_POST['description'] ?? ''),
             'image_url' => trim($_POST['image_url'] ?? ''),
             'link_url' => trim($_POST['link_url'] ?? ''),
-            'meta_text' => trim($_POST['meta_text'] ?? ''),
+            'meta_text' => ($uploadedSize > 0)
+                ? FileUploadHandler::formatFileSize($uploadedSize)
+                : trim($_POST['meta_text'] ?? ''),
             'icon_class' => trim($_POST['icon_class'] ?? ''),
             'file_url' => $file_url,
             'display_order' => (int) ($_POST['display_order'] ?? 0),
@@ -171,9 +175,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (($_POST['form_mode'] ?? 'create') === 'edit' && !empty($_POST['id'])) {
             $itemId = (int) $_POST['id'];
             // Si on édite et qu'aucun nouveau fichier n'a été uploadé, garder l'ancien
-            if (!$file_url && !empty($_POST['id'])) {
-                $existing = $contentModel->getById($itemId);
+            $existing = $contentModel->getById($itemId);
+            if (!$file_url) {
                 $payload['file_url'] = $existing['file_url'] ?? null;
+            } elseif ($uploadedSize > 0 && !empty($existing['file_url']) && $existing['file_url'] !== $file_url) {
+                // Nouveau fichier envoye : supprimer l'ancien du serveur
+                $fileUploadHandler->deleteFile($existing['file_url']);
             }
             if (admin_uses_detail_page($config['type'])) {
                 $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;

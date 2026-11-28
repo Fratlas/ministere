@@ -1733,7 +1733,7 @@
             list.innerHTML = '';
 
             try {
-                const response = await fetch('api/content.php?type=document');
+                const response = await fetch('/api/content.php?type=document');
                 if (response.ok) {
                     const data = await response.json();
                     state.items = Array.isArray(data.items) ? data.items : [];

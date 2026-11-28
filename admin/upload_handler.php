@@ -64,7 +64,7 @@ class ImageUploadHandler {
         }
 
         // Retourner l'URL relative
-        $relative_path = str_replace('\\', '/', substr($filepath, strlen(dirname(__DIR__))));
+        $relative_path = $this->base_url . '/' . $filename;
         return ['success' => true, 'url' => $relative_path];
     }
 
@@ -78,7 +78,7 @@ class ImageUploadHandler {
         }
 
         // Construire le chemin local
-        $local_path = dirname(__DIR__) . $image_url;
+        $local_path = $this->upload_dir . '/' . basename(parse_url($image_url, PHP_URL_PATH));
 
         if (file_exists($local_path) && is_file($local_path)) {
             if (unlink($local_path)) {

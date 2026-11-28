@@ -12,6 +12,16 @@ class ContentItem {
         }
     }
 
+    // Corrige les anciens chemins enregistres sous la forme /admin/../public/...
+    private function normalizeUrls($row) {
+        foreach (['file_url', 'image_url'] as $key) {
+            if (!empty($row[$key])) {
+                $row[$key] = str_replace('/admin/../', '/', $row[$key]);
+            }
+        }
+        return $row;
+    }
+
     public function getAllByType($contentType, $activeOnly = true) {
         if (!$this->db) {
             return $this->fallbackByType($contentType, $activeOnly);
@@ -25,7 +35,7 @@ class ContentItem {
                 ORDER BY display_order ASC, created_at DESC
             ");
             $stmt->execute([$contentType]);
-            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+            return array_map([$this, 'normalizeUrls'], $stmt->fetchAll(PDO::FETCH_ASSOC));
         } catch (Throwable $e) {
             return $this->fallbackByType($contentType, $activeOnly);
         }
@@ -44,7 +54,8 @@ class ContentItem {
 
         $stmt = $this->db->prepare("SELECT * FROM content_items WHERE id = ?");
         $stmt->execute([$id]);
-        return $stmt->fetch(PDO::FETCH_ASSOC);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ? $this->normalizeUrls($row) : $row;
     }
 
     public function create($data) {
