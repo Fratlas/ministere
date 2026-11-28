@@ -3,6 +3,11 @@ session_start();
 require_once '../config/database.php';
 require_once '../app/models/ContentItem.php';
 require_once 'file_upload_handler.php';
+require_once 'upload_handler.php';
+require_once '../app/models/Branch.php';
+require_once '../app/models/AdminLog.php';
+require_once '../app/models/Analytics.php';
+require_once '_layout.php';
 
 if (!isset($_SESSION['admin_id'])) {
     header('Location: index.php');
@@ -69,6 +74,23 @@ $sections = [
     ]
 ];
 
+// Branches ajoutees depuis admin/branches.php : une section chacune
+$branchModel = new Branch();
+$customBranches = $branchModel->all(false);
+foreach ($customBranches as $branchRow) {
+    $sections['branche_' . $branchRow['slug']] = [
+        'type' => Branch::contentType($branchRow['slug']),
+        'label' => 'Realisations ' . $branchRow['code'],
+        'title' => 'Gestion des realisations ' . $branchRow['code'],
+        'section_label' => 'Sous-section',
+        'badge_label' => 'Periode',
+        'order_label' => 'Ordre',
+        'help' => 'Publie sur la page ' . Branch::publicUrl($branchRow) . ((int) $branchRow['is_active'] === 1 ? '.' : ' (branche actuellement masquee).'),
+        'section_options' => [$branchRow['code'], 'Phase 1', 'Phase 2', 'Phase 3', 'Autre'],
+        'branch' => $branchRow,
+    ];
+}
+
 $documentCategories = [
     "Rapports d'Activités" => [
         'mode' => 'year',
@@ -104,6 +126,7 @@ if (!isset($sections[$sectionKey])) {
 $config = $sections[$sectionKey];
 $contentModel = new ContentItem();
 $fileUploadHandler = new FileUploadHandler();
+$imageUploadHandler = new ImageUploadHandler();
 $message = '';
 $error = '';
 
@@ -120,18 +143,32 @@ if (isset($_GET['delete'])) {
         }
 
         $contentModel->delete($itemId, $config['type']);
+        AdminLog::record('suppression', $config['label'] . ' : ' . $item['title']);
         $message = 'Contenu supprime avec succes.';
     }
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$postTooLarge = $_SERVER['REQUEST_METHOD'] === 'POST'
+    && empty($_POST) && empty($_FILES)
+    && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0;
+
+if ($postTooLarge) {
+    $error = 'Le fichier envoye est trop volumineux pour le serveur (limite actuelle : '
+        . FileUploadHandler::formatFileSize(FileUploadHandler::serverLimitBytes())
+        . '). Rien n\'a ete enregistre. Reduisez le PDF ou augmentez post_max_size et upload_max_filesize dans hPanel > PHP.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $file_url = '';
-    
+    $uploadedSize = 0;
+    $hasFileField = $sectionKey === 'documents'
+        && isset($_FILES['document_file'])
+        && ($_FILES['document_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+
     // Traiter l'upload de fichier si présent et c'est la section documents
-    if ($sectionKey === 'documents' && isset($_FILES['document_file']) && $_FILES['document_file']['size'] > 0) {
+    if ($hasFileField) {
         $upload_result = $fileUploadHandler->handleUpload($_FILES['document_file']);
         if ($upload_result['success']) {
             $file_url = $upload_result['url'];
+            $uploadedSize = $upload_result['size'] ?? 0;
         } else {
             $error = 'Erreur lors de l\'upload du fichier: ' . $upload_result['error'];
         }
@@ -140,6 +177,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $file_url = $_POST['file_url'];
     }
     
+    // Image envoyee depuis l'ordinateur (articles, realisations, branches)
+    $uploadedImageUrl = '';
+    if (!$error && $sectionKey !== 'documents' && isset($_FILES['image_file'])
+        && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        $imageResult = $imageUploadHandler->handleUpload($_FILES['image_file']);
+        if ($imageResult['success']) {
+            $uploadedImageUrl = $imageResult['url'];
+        } else {
+            $error = 'Erreur lors de l\'upload de l\'image : ' . $imageResult['error'];
+        }
+    }
+
+    // Un nouveau document doit avoir un fichier (ou un lien externe) pour etre telechargeable
+    $isCreate = ($_POST['form_mode'] ?? 'create') !== 'edit';
+    $externalLink = trim($_POST['link_url'] ?? '');
+    if (!$error && $sectionKey === 'documents' && $isCreate && !$file_url && ($externalLink === '' || $externalLink === '#')) {
+        $error = 'Veuillez choisir le fichier PDF a telecharger (ou indiquer un lien URL).';
+    }
+
     if (!$error) {
         $sectionValue = trim($_POST['section_key'] ?? '');
         $badgeValue = trim($_POST['badge_text'] ?? '');
@@ -159,9 +215,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'badge_text' => $badgeValue,
             'title' => trim($_POST['title'] ?? ''),
             'description' => trim($_POST['description'] ?? ''),
-            'image_url' => trim($_POST['image_url'] ?? ''),
+            'image_url' => $uploadedImageUrl !== '' ? $uploadedImageUrl : trim($_POST['image_url'] ?? ''),
             'link_url' => trim($_POST['link_url'] ?? ''),
-            'meta_text' => trim($_POST['meta_text'] ?? ''),
+            'meta_text' => ($uploadedSize > 0)
+                ? FileUploadHandler::formatFileSize($uploadedSize)
+                : trim($_POST['meta_text'] ?? ''),
             'icon_class' => trim($_POST['icon_class'] ?? ''),
             'file_url' => $file_url,
             'display_order' => (int) ($_POST['display_order'] ?? 0),
@@ -171,21 +229,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (($_POST['form_mode'] ?? 'create') === 'edit' && !empty($_POST['id'])) {
             $itemId = (int) $_POST['id'];
             // Si on édite et qu'aucun nouveau fichier n'a été uploadé, garder l'ancien
-            if (!$file_url && !empty($_POST['id'])) {
-                $existing = $contentModel->getById($itemId);
+            $existing = $contentModel->getById($itemId);
+            if ($uploadedImageUrl !== '' && !empty($existing['image_url']) && $existing['image_url'] !== $uploadedImageUrl) {
+                $imageUploadHandler->deleteImage($existing['image_url']);
+            }
+            if (!$file_url) {
                 $payload['file_url'] = $existing['file_url'] ?? null;
+            } elseif ($uploadedSize > 0 && !empty($existing['file_url']) && $existing['file_url'] !== $file_url) {
+                // Nouveau fichier envoye : supprimer l'ancien du serveur
+                $fileUploadHandler->deleteFile($existing['file_url']);
             }
             if (admin_uses_detail_page($config['type'])) {
-                $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
+                $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
             }
             $contentModel->update($itemId, $payload);
+            AdminLog::record('modification', $config['label'] . ' : ' . $payload['title'], $file_url && $uploadedSize ? 'Nouveau fichier' : null);
             $message = 'Contenu mis a jour avec succes.';
         } else {
             $newId = $contentModel->create($payload);
             if ($newId && admin_uses_detail_page($config['type'])) {
-                $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $newId;
+                $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $newId;
                 $contentModel->update($newId, $payload);
             }
+            AdminLog::record('ajout', $config['label'] . ' : ' . $payload['title'], $file_url ? 'Fichier : ' . basename($file_url) : null);
             $message = 'Contenu ajoute avec succes.';
         }
     }
@@ -193,6 +259,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $items = $contentModel->getAllByType($config['type'], false);
 $editItem = null;
+$maxUploadBytes = $fileUploadHandler->maxBytes();
+$uploadDirOk = $fileUploadHandler->uploadDirIsWritable();
+$downloadCounts = $sectionKey === 'documents' ? (new Analytics())->downloadCounts() : [];
 
 if (isset($_GET['edit'])) {
     $candidate = $contentModel->getById((int) $_GET['edit']);
@@ -210,7 +279,8 @@ function admin_detail_url($contentType, $itemId) {
 }
 
 function admin_uses_detail_page($contentType) {
-    return in_array($contentType, ['article', 'realisation', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'], true);
+    return in_array($contentType, ['article', 'realisation', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'], true)
+        || Branch::isBranchType($contentType);
 }
 
 $docEdit = [
@@ -230,7 +300,7 @@ if ($editItem && $sectionKey === 'documents') {
     }
 }
 
-$isRealisationSection = str_starts_with($sectionKey, 'realisations');
+$isRealisationSection = str_starts_with($sectionKey, 'realisations') || str_starts_with($sectionKey, 'branche_');
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -295,7 +365,13 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                 <a class="<?php echo $sectionKey === 'realisations_dgda' ? 'active' : ''; ?>" href="content.php?section=realisations_dgda"><i class="bi bi-building"></i> Realisations DGDA</a>
                 <a class="<?php echo $sectionKey === 'realisations_dgrad' ? 'active' : ''; ?>" href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a class="<?php echo $sectionKey === 'realisations_autres' ? 'active' : ''; ?>" href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
+                <?php foreach ($customBranches as $branchRow): ?>
+                    <a class="<?php echo $sectionKey === 'branche_' . $branchRow['slug'] ? 'active' : ''; ?>" href="content.php?section=branche_<?php echo h($branchRow['slug']); ?>"><i class="bi bi-diagram-2"></i> Realisations <?php echo h($branchRow['code']); ?></a>
+                <?php endforeach; ?>
+                <a href="branches.php"><i class="bi bi-diagram-3"></i> Branches</a>
+                <?php echo admin_extra_nav_links(); ?>
                 <hr class="border-light opacity-25">
+                <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 
@@ -371,6 +447,7 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                                                             <a href="<?php echo h($item['file_url']); ?>" target="_blank" class="btn btn-sm btn-outline-info" title="Telecharger le fichier">
                                                                 <i class="bi bi-download"></i>
                                                             </a>
+                                                            <div class="small text-muted mt-1 text-nowrap" title="Telechargements par les visiteurs"><?php echo (int) ($downloadCounts[(int) $item['id']] ?? 0); ?> telech.</div>
                                                         <?php else: ?>
                                                             <span class="text-muted">-</span>
                                                         <?php endif; ?>
@@ -488,13 +565,19 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                                     <?php endif; ?>
                                 </div>
 
+                                <?php if ($sectionKey !== 'documents'): ?>
                                 <div class="mb-3">
-                                    <label class="form-label">Image URL</label>
-                                    <input type="text" name="image_url" class="form-control" value="<?php echo h($editItem['image_url'] ?? ''); ?>" placeholder="<?php echo $isRealisationSection ? '/public/images/mon-image.jpg' : 'Optionnel'; ?>">
-                                    <?php if ($isRealisationSection): ?>
-                                        <small class="text-muted d-block mt-1">Image affichee sur la carte de realisation.</small>
+                                    <label class="form-label">Image</label>
+                                    <?php if (!empty($editItem['image_url'])): ?>
+                                        <div class="mb-2"><img src="<?php echo h($editItem['image_url']); ?>" alt="" style="max-height:110px;max-width:100%;border-radius:8px;object-fit:cover"></div>
                                     <?php endif; ?>
+                                    <input type="file" name="image_file" class="form-control" accept=".jpg,.jpeg,.png,.gif,.webp">
+                                    <small class="text-muted d-block mt-1">Envoyer une image depuis l'ordinateur (JPG, PNG, WEBP, max 5 MB)<?php echo $isRealisationSection ? ' — affichee sur la carte de realisation' : ''; ?>. Ou indiquer une adresse :</small>
+                                    <input type="text" name="image_url" class="form-control mt-1" value="<?php echo h($editItem['image_url'] ?? ''); ?>" placeholder="/public/images/mon-image.jpg">
                                 </div>
+                                <?php else: ?>
+                                    <input type="hidden" name="image_url" value="<?php echo h($editItem['image_url'] ?? ''); ?>">
+                                <?php endif; ?>
 
                                 <?php if (admin_uses_detail_page($config['type'])): ?>
                                     <?php if (!empty($editItem['id'])): ?>
@@ -535,8 +618,12 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
 
                                     <div class="mb-3">
                                         <label class="form-label">Fichier a telecharger</label>
-                                        <input type="file" name="document_file" class="form-control" accept=".pdf,.xlsx,.xls,.docx,.doc,.zip">
-                                        <small class="text-muted d-block mt-2">Formats acceptes: PDF, Excel, Word, ZIP (max 50MB)</small>
+                                        <input type="file" name="document_file" id="documentFile" class="form-control" accept=".pdf,.xlsx,.xls,.docx,.doc,.zip" data-max-bytes="<?php echo (int) $maxUploadBytes; ?>" <?php echo empty($editItem['file_url']) ? 'required' : ''; ?>>
+                                        <small class="text-muted d-block mt-2">Formats acceptes : PDF, Excel, Word, ZIP (max <?php echo h(FileUploadHandler::formatFileSize($maxUploadBytes)); ?> sur ce serveur)</small>
+                                        <div class="text-danger small mt-1" id="documentFileError" hidden></div>
+                                        <?php if (!$uploadDirOk): ?>
+                                            <div class="alert alert-warning mt-2 mb-0 small">Le dossier <code>public/documents/uploads</code> n'est pas accessible en ecriture : les fichiers ne pourront pas etre enregistres. Verifiez ses droits (755) dans le gestionnaire de fichiers Hostinger.</div>
+                                        <?php endif; ?>
                                         <?php if (!empty($editItem['file_url'])): ?>
                                             <div class="alert alert-info mt-2 mb-0">
                                                 <small>Fichier actuel: 
@@ -631,6 +718,43 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
 
             picker.addEventListener('change', refreshDocFields);
             refreshDocFields();
+
+            // Taille et remplissage automatique avant l'envoi
+            const fileInput = document.getElementById('documentFile');
+            const fileError = document.getElementById('documentFileError');
+            const sizeInput = document.querySelector('input[name="meta_text"]');
+            const iconSelect = document.querySelector('select[name="icon_class"]');
+            const titleInput = document.querySelector('input[name="title"]');
+            function humanSize(bytes) {
+                const units = ['B', 'KB', 'MB', 'GB'];
+                let i = 0; let n = bytes;
+                while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+                return (Math.round(n * 10) / 10) + ' ' + units[i];
+            }
+            if (fileInput) {
+                fileInput.addEventListener('change', () => {
+                    const file = fileInput.files && fileInput.files[0];
+                    const max = Number(fileInput.dataset.maxBytes || 0);
+                    fileError.hidden = true;
+                    fileInput.setCustomValidity('');
+                    if (!file) return;
+                    if (max && file.size > max) {
+                        const msg = 'Ce fichier fait ' + humanSize(file.size) + ' : la limite du serveur est ' + humanSize(max) + '.';
+                        fileError.textContent = msg;
+                        fileError.hidden = false;
+                        fileInput.setCustomValidity(msg);
+                        return;
+                    }
+                    if (sizeInput) sizeInput.value = humanSize(file.size);
+                    const ext = (file.name.split('.').pop() || '').toLowerCase();
+                    if (iconSelect) {
+                        iconSelect.value = ext === 'pdf' ? 'pdf' : (['xls', 'xlsx'].includes(ext) ? 'excel' : (['doc', 'docx'].includes(ext) ? 'word' : 'file'));
+                    }
+                    if (titleInput && !titleInput.value.trim()) {
+                        titleInput.value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+                    }
+                });
+            }
         })();
     </script>
     <?php endif; ?>

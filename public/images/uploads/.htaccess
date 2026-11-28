@@ -1,0 +1,8 @@
+# Fichiers envoyes depuis l'admin : servis tels quels, jamais executes
+Options -Indexes
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<FilesMatch "\.(php|php\d|phtml|phar|pl|py|cgi|sh)$">
+    Require all denied
+</FilesMatch>

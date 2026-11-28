@@ -4,12 +4,13 @@
  */
 
 class ImageUploadHandler {
-    private $upload_dir = __DIR__ . '/../public/images/uploads';
+    private $upload_dir = '';
     private $max_file_size = 5 * 1024 * 1024; // 5MB
     private $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
     private $base_url = '/public/images/uploads';
 
     public function __construct() {
+        $this->upload_dir = dirname(__DIR__) . '/public/images/uploads';
         // Créer le répertoire s'il n'existe pas
         if (!is_dir($this->upload_dir)) {
             mkdir($this->upload_dir, 0755, true);
@@ -64,7 +65,7 @@ class ImageUploadHandler {
         }
 
         // Retourner l'URL relative
-        $relative_path = str_replace('\\', '/', substr($filepath, strlen(dirname(__DIR__))));
+        $relative_path = $this->base_url . '/' . $filename;
         return ['success' => true, 'url' => $relative_path];
     }
 
@@ -78,7 +79,7 @@ class ImageUploadHandler {
         }
 
         // Construire le chemin local
-        $local_path = dirname(__DIR__) . $image_url;
+        $local_path = $this->upload_dir . '/' . basename(parse_url($image_url, PHP_URL_PATH));
 
         if (file_exists($local_path) && is_file($local_path)) {
             if (unlink($local_path)) {

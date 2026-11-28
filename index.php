@@ -101,6 +101,10 @@ switch ($controller) {
     case 'realisations':
         if (loadPageController()) {
             $controllerObj = new PageController();
+            if (isset($parts[1]) && $parts[1] !== '') {
+                $controllerObj->realisationsBranche(strtolower(rawurldecode($parts[1])));
+                break;
+            }
             $controllerObj->realisations();
         } else {
             serveStaticPage('realisations.html');

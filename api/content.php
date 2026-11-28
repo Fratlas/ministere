@@ -6,7 +6,12 @@ header('Content-Type: application/json; charset=utf-8');
 $type = $_GET['type'] ?? '';
 
 $allowedTypes = ['article', 'document', 'realisation', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'];
-if (!in_array($type, $allowedTypes, true)) {
+$isBranchType = false;
+if (!in_array($type, $allowedTypes, true) && str_starts_with($type, 'rb_')) {
+    require_once __DIR__ . '/../app/models/Branch.php';
+    $isBranchType = (new Branch())->findByContentType($type) !== null;
+}
+if (!in_array($type, $allowedTypes, true) && !$isBranchType) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid content type']);
     exit;

@@ -1,0 +1,9 @@
+# Fichiers envoyes depuis l'admin : ne jamais les versionner ni les ecraser
+public/documents/uploads/*
+!public/documents/uploads/.gitkeep
+!public/documents/uploads/.htaccess
+public/images/uploads/*
+!public/images/uploads/.gitkeep
+!public/images/uploads/.htaccess
+server.log
+server.err.log

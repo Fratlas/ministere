@@ -62,7 +62,7 @@
             border-radius: 0;
             background:
                 linear-gradient(90deg, rgba(14, 140, 228, 0.98), rgba(5, 83, 159, 0.98)),
-                url('public/images/0a0ab46ab0741BVTrB47erypG3tevi1U9Fv6BbNUBEiuiX.png') center / cover no-repeat;
+                url('/public/images/0a0ab46ab0741a4e546c25da9cf4ee67782151e3.png') center / cover no-repeat;
             color: #fff;
             padding: 82px 0 86px;
             box-shadow: 0 18px 48px rgba(0, 32, 84, 0.12);
@@ -1506,7 +1506,7 @@
             const badgeClass = getBadgeColorClass(badge);
             const date = formatDate(item);
             const size = item.meta_text || '-';
-            const href = item.file_url || item.link_url || '#';
+            const href = item.file_url ? ('/telecharger.php?id=' + encodeURIComponent(item.id)) : (item.link_url || '#');
             const hasDownload = href && href !== '#';
             const actionAttrs = hasDownload
                 ? `href="${escapeHtml(href)}" target="_blank" rel="noopener" aria-label="Télécharger ${escapeHtml(item.title)}"`
@@ -1733,7 +1733,7 @@
             list.innerHTML = '';
 
             try {
-                const response = await fetch('api/content.php?type=document');
+                const response = await fetch('/api/content.php?type=document');
                 if (response.ok) {
                     const data = await response.json();
                     state.items = Array.isArray(data.items) ? data.items : [];

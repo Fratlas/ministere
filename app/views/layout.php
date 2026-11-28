@@ -13,6 +13,27 @@ $isRealisations = str_starts_with($currentPath, '/realisations');
 $isRealisationsDGDA = str_starts_with($currentPath, '/realisations-dgda');
 $isRealisationsDGRAD = str_starts_with($currentPath, '/realisations-dgrad');
 $isDocuments = str_starts_with($currentPath, '/documents');
+
+// Mesure d'audience (sessions et pages vues, consultables dans Admin > Statistiques)
+try {
+    require_once __DIR__ . '/../models/Analytics.php';
+    if (http_response_code() < 400) {
+        (new Analytics())->trackPageView($pageTitle);
+    }
+} catch (Throwable $e) {
+}
+
+// Branches ajoutees depuis l'admin (menu Réalisations + pied de page)
+$layoutBranches = [];
+try {
+    require_once __DIR__ . '/../models/Branch.php';
+    $layoutBranches = (new Branch())->all(true);
+} catch (Throwable $e) {
+    $layoutBranches = [];
+}
+if (!function_exists('layout_h')) {
+    function layout_h($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
+}
 $isContact = str_starts_with($currentPath, '/contact');
 ?>
 <!DOCTYPE html>
@@ -759,6 +780,9 @@ $isContact = str_starts_with($currentPath, '/contact');
                             <li><a class="dropdown-item" href="/realisations#dgi">Réalisations à la DGI</a></li>
                             <li><a class="dropdown-item" href="/realisations-dgda">Réalisations à la DGDA</a></li>
                             <li><a class="dropdown-item" href="/realisations-dgrad">Réalisations à la DGRAD</a></li>
+                            <?php foreach ($layoutBranches as $layoutBranch): ?>
+                                <li><a class="dropdown-item" href="<?php echo layout_h(Branch::publicUrl($layoutBranch)); ?>">Réalisations à la <?php echo layout_h($layoutBranch['code']); ?></a></li>
+                            <?php endforeach; ?>
                             <li><a class="dropdown-item" href="/realisations#autres">Autres réalisations</a></li>
                         </ul>
                     </li>
@@ -807,10 +831,13 @@ $isContact = str_starts_with($currentPath, '/contact');
 
                 <div class="footer-col footer-column">
                     <h5>Réalisations</h5>
-                    <a href="/realisations" class="footer-link"><i class="bi bi-chevron-right"></i>Réalisations à la DGI</a>
+                    <a href="/realisations#dgi" class="footer-link"><i class="bi bi-chevron-right"></i>Réalisations à la DGI</a>
                     <a href="/realisations-dgda" class="footer-link"><i class="bi bi-chevron-right"></i>Réalisations à la DGDA</a>
                     <a href="/realisations-dgrad" class="footer-link"><i class="bi bi-chevron-right"></i>Réalisations à la DGRAD</a>
-                    <a href="/realisations" class="footer-link"><i class="bi bi-chevron-right"></i>Autres réalisations</a>
+                    <?php foreach ($layoutBranches as $layoutBranch): ?>
+                        <a href="<?php echo layout_h(Branch::publicUrl($layoutBranch)); ?>" class="footer-link"><i class="bi bi-chevron-right"></i>Réalisations à la <?php echo layout_h($layoutBranch['code']); ?></a>
+                    <?php endforeach; ?>
+                    <a href="/realisations#autres" class="footer-link"><i class="bi bi-chevron-right"></i>Autres réalisations</a>
                 </div>
 
                 <div class="footer-col footer-column">
