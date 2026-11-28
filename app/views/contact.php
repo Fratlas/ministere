@@ -354,30 +354,42 @@ ob_start();
                     <h3>Envoyez un message</h3>
                     <p class="lead">Remplissez le formulaire ci-dessous et nos services vous répondront dans les plus brefs délais.</p>
 
-                    <form class="contact-form" action="#" method="post">
+                    <?php $cv = fn($k) => htmlspecialchars((string) ($contactOld[$k] ?? ''), ENT_QUOTES, 'UTF-8'); ?>
+                    <?php if (!empty($contactFlash)): ?>
+                        <div class="alert <?php echo $contactFlash['ok'] ? 'alert-success' : 'alert-danger'; ?>" role="alert">
+                            <?php echo htmlspecialchars($contactFlash['message'], ENT_QUOTES, 'UTF-8'); ?>
+                        </div>
+                    <?php endif; ?>
+
+                    <form class="contact-form" id="formulaire" action="/contact" method="post">
                         <div class="row">
                             <div class="col-md-6">
                                 <label for="contact-name">Nom complet</label>
-                                <input id="contact-name" type="text" name="name" class="form-control" placeholder="Ex: Jean Kasongo">
+                                <input id="contact-name" type="text" name="name" class="form-control" placeholder="Ex: Jean Kasongo" required minlength="2" maxlength="150" value="<?php echo $cv('name'); ?>">
                             </div>
                             <div class="col-md-6">
                                 <label for="contact-email">Adresse Email</label>
-                                <input id="contact-email" type="email" name="email" class="form-control" placeholder="nom@exemple.cd">
+                                <input id="contact-email" type="email" name="email" class="form-control" placeholder="nom@exemple.cd" required maxlength="190" value="<?php echo $cv('email'); ?>">
                             </div>
                         </div>
 
                         <div class="mt-3">
                             <label for="contact-subject">Sujet</label>
                             <select id="contact-subject" name="subject" class="form-select">
-                                <option>Demande d'information générale</option>
-                                <option>Suivi de dossier</option>
-                                <option>Réclamation</option>
+                                <?php foreach (($contactSubjects ?? ["Demande d'information générale", 'Suivi de dossier', 'Réclamation']) as $subjectOption): ?>
+                                    <option <?php echo (($contactOld['subject'] ?? '') === $subjectOption) ? 'selected' : ''; ?>><?php echo htmlspecialchars($subjectOption, ENT_QUOTES, 'UTF-8'); ?></option>
+                                <?php endforeach; ?>
                             </select>
                         </div>
 
                         <div class="mt-3">
                             <label for="contact-message">Message</label>
-                            <textarea id="contact-message" name="message" class="form-control" placeholder="Comment pouvons-nous vous aider ?"></textarea>
+                            <textarea id="contact-message" name="message" class="form-control" placeholder="Comment pouvons-nous vous aider ?" required minlength="10" maxlength="5000"><?php echo $cv('message'); ?></textarea>
+                        </div>
+
+                        <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true">
+                            <label for="contact-website">Site web</label>
+                            <input id="contact-website" type="text" name="website" tabindex="-1" autocomplete="off">
                         </div>
 
                         <button type="submit" class="contact-submit">

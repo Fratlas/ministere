@@ -14,6 +14,15 @@ $isRealisationsDGDA = str_starts_with($currentPath, '/realisations-dgda');
 $isRealisationsDGRAD = str_starts_with($currentPath, '/realisations-dgrad');
 $isDocuments = str_starts_with($currentPath, '/documents');
 
+// Mesure d'audience (sessions et pages vues, consultables dans Admin > Statistiques)
+try {
+    require_once __DIR__ . '/../models/Analytics.php';
+    if (http_response_code() < 400) {
+        (new Analytics())->trackPageView($pageTitle);
+    }
+} catch (Throwable $e) {
+}
+
 // Branches ajoutees depuis l'admin (menu Réalisations + pied de page)
 $layoutBranches = [];
 try {

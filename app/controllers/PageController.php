@@ -106,6 +106,26 @@ class PageController {
     }
 
     public function contact() {
+        require_once __DIR__ . '/../models/ContactMessage.php';
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            [$ok, $msg] = (new ContactMessage())->submit($_POST);
+            $_SESSION['contact_flash'] = [
+                'ok' => $ok,
+                'message' => $msg,
+                'old' => $ok ? [] : array_intersect_key($_POST, array_flip(['name', 'email', 'subject', 'message'])),
+            ];
+            header('Location: /contact#formulaire', true, 303);
+            exit;
+        }
+
+        $contactFlash = $_SESSION['contact_flash'] ?? null;
+        unset($_SESSION['contact_flash']);
+        $contactOld = $contactFlash['old'] ?? [];
+        $contactSubjects = ContactMessage::SUBJECTS;
         require_once __DIR__ . '/../views/contact.php';
     }
 }

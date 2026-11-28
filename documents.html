@@ -1506,7 +1506,7 @@
             const badgeClass = getBadgeColorClass(badge);
             const date = formatDate(item);
             const size = item.meta_text || '-';
-            const href = item.file_url || item.link_url || '#';
+            const href = item.file_url ? ('/telecharger.php?id=' + encodeURIComponent(item.id)) : (item.link_url || '#');
             const hasDownload = href && href !== '#';
             const actionAttrs = hasDownload
                 ? `href="${escapeHtml(href)}" target="_blank" rel="noopener" aria-label="Télécharger ${escapeHtml(item.title)}"`

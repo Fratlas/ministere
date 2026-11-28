@@ -1,4 +1,7 @@
 <?php
+// Heure de Kinshasa pour toutes les dates du site et de l'admin
+date_default_timezone_set('Africa/Kinshasa');
+
 // Configuration MySQL pour l'environnement en ligne
 class Database {
     private static $instance = null;

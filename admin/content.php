@@ -5,6 +5,9 @@ require_once '../app/models/ContentItem.php';
 require_once 'file_upload_handler.php';
 require_once 'upload_handler.php';
 require_once '../app/models/Branch.php';
+require_once '../app/models/AdminLog.php';
+require_once '../app/models/Analytics.php';
+require_once '_layout.php';
 
 if (!isset($_SESSION['admin_id'])) {
     header('Location: index.php');
@@ -140,6 +143,7 @@ if (isset($_GET['delete'])) {
         }
 
         $contentModel->delete($itemId, $config['type']);
+        AdminLog::record('suppression', $config['label'] . ' : ' . $item['title']);
         $message = 'Contenu supprime avec succes.';
     }
 }
@@ -239,6 +243,7 @@ if ($postTooLarge) {
                 $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
             }
             $contentModel->update($itemId, $payload);
+            AdminLog::record('modification', $config['label'] . ' : ' . $payload['title'], $file_url && $uploadedSize ? 'Nouveau fichier' : null);
             $message = 'Contenu mis a jour avec succes.';
         } else {
             $newId = $contentModel->create($payload);
@@ -246,6 +251,7 @@ if ($postTooLarge) {
                 $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $newId;
                 $contentModel->update($newId, $payload);
             }
+            AdminLog::record('ajout', $config['label'] . ' : ' . $payload['title'], $file_url ? 'Fichier : ' . basename($file_url) : null);
             $message = 'Contenu ajoute avec succes.';
         }
     }
@@ -255,6 +261,7 @@ $items = $contentModel->getAllByType($config['type'], false);
 $editItem = null;
 $maxUploadBytes = $fileUploadHandler->maxBytes();
 $uploadDirOk = $fileUploadHandler->uploadDirIsWritable();
+$downloadCounts = $sectionKey === 'documents' ? (new Analytics())->downloadCounts() : [];
 
 if (isset($_GET['edit'])) {
     $candidate = $contentModel->getById((int) $_GET['edit']);
@@ -362,6 +369,7 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations') || str_star
                     <a class="<?php echo $sectionKey === 'branche_' . $branchRow['slug'] ? 'active' : ''; ?>" href="content.php?section=branche_<?php echo h($branchRow['slug']); ?>"><i class="bi bi-diagram-2"></i> Realisations <?php echo h($branchRow['code']); ?></a>
                 <?php endforeach; ?>
                 <a href="branches.php"><i class="bi bi-diagram-3"></i> Branches</a>
+                <?php echo admin_extra_nav_links(); ?>
                 <hr class="border-light opacity-25">
                 <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
@@ -439,6 +447,7 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations') || str_star
                                                             <a href="<?php echo h($item['file_url']); ?>" target="_blank" class="btn btn-sm btn-outline-info" title="Telecharger le fichier">
                                                                 <i class="bi bi-download"></i>
                                                             </a>
+                                                            <div class="small text-muted mt-1 text-nowrap" title="Telechargements par les visiteurs"><?php echo (int) ($downloadCounts[(int) $item['id']] ?? 0); ?> telech.</div>
                                                         <?php else: ?>
                                                             <span class="text-muted">-</span>
                                                         <?php endif; ?>

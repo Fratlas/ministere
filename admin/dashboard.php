@@ -2,6 +2,8 @@
 session_start();
 require_once '../config/database.php';
 require_once 'upload_handler.php';
+require_once '_layout.php';
+require_once '../app/models/Analytics.php';
 
 if (!isset($_SESSION['admin_id'])) {
     header('Location: index.php');
@@ -50,6 +52,7 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $image_url,
             $_POST['update_date']
         ]);
+        AdminLog::record('ajout', 'Activite : ' . ($_POST['title'] ?? ''));
         $message = 'Projet ajoute avec succes';
         $action = 'list';
     }
@@ -79,6 +82,7 @@ if ($action === 'edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $_POST['update_date'],
             $_POST['id']
         ]);
+        AdminLog::record('modification', 'Activite : ' . ($_POST['title'] ?? ''));
         $message = 'Projet modifie avec succes';
         $action = 'list';
     }
@@ -86,8 +90,12 @@ if ($action === 'edit' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // DELETE PROJECT
 if (isset($_GET['delete'])) {
+    $stmt = $conn->prepare("SELECT title FROM projects WHERE id=?");
+    $stmt->execute([$_GET['delete']]);
+    $deletedTitle = (string) $stmt->fetchColumn();
     $stmt = $conn->prepare("DELETE FROM projects WHERE id=?");
     $stmt->execute([$_GET['delete']]);
+    AdminLog::record('suppression', 'Activite : ' . $deletedTitle);
     $message = 'Projet supprime';
 }
 
@@ -109,6 +117,27 @@ $stats = [
 ];
 
 $displayProjects = $projects;
+
+// Vue d'ensemble : audience, messages, documents, activite recente
+$overview = ['today' => [], 'week' => [], 'online' => 0, 'daily' => [], 'unread' => 0, 'messages' => [], 'log' => [], 'docs' => 0, 'weak_password' => false];
+try {
+    $analyticsModel = new Analytics();
+    $overview['today'] = $analyticsModel->summary(Analytics::periodStart('today'));
+    $overview['week'] = $analyticsModel->summary(Analytics::periodStart(7));
+    $overview['month'] = $analyticsModel->summary(Analytics::periodStart(30));
+    $overview['online'] = $analyticsModel->onlineNow();
+    $overview['daily'] = $analyticsModel->daily(Analytics::periodStart(14));
+    $messageModel = new ContactMessage();
+    $overview['unread'] = $messageModel->unreadCount();
+    $overview['messages'] = array_slice($messageModel->listing('inbox'), 0, 4);
+    $overview['log'] = (new AdminLog())->latest(6);
+    $overview['docs'] = (int) $conn->query("SELECT COUNT(*) FROM content_items WHERE content_type = 'document' AND is_active = 1")->fetchColumn();
+    $pwd = $conn->prepare('SELECT password FROM admin_users WHERE id = ?');
+    $pwd->execute([$_SESSION['admin_id']]);
+    $overview['weak_password'] = password_verify('admin123', (string) $pwd->fetchColumn());
+} catch (Throwable $e) {
+}
+$sparkMax = max(1, ...array_map(fn($d) => $d['sessions'], $overview['daily'] ?: [['sessions' => 0]]));
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -417,6 +446,7 @@ $displayProjects = $projects;
                 <a href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <a href="branches.php"><i class="bi bi-diagram-3"></i> Branches</a>
+                <?php echo admin_extra_nav_links(); ?>
                 <hr class="border-light opacity-25 my-4">
                 <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
@@ -435,6 +465,66 @@ $displayProjects = $projects;
                             <div class="fw-bold fs-5"><?php echo h($_SESSION['admin_username']); ?></div>
                         </div>
                     </div>
+                </div>
+
+                <?php if ($overview['weak_password']): ?>
+                    <div class="alert alert-warning d-flex align-items-center gap-2">
+                        <i class="bi bi-exclamation-triangle-fill"></i>
+                        <div class="flex-grow-1">Le mot de passe par defaut <code>admin123</code> est encore utilise. Il est public : changez-le.</div>
+                        <a class="btn btn-sm btn-warning" href="compte.php">Changer</a>
+                    </div>
+                <?php endif; ?>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-6 col-xl-3"><a class="text-decoration-none text-reset" href="statistiques.php?period=today"><div class="kpi-card">
+                        <div class="text-muted small fw-bold text-uppercase">Visites aujourd'hui</div>
+                        <div class="kpi-value"><?php echo (int) ($overview['today']['sessions'] ?? 0); ?></div>
+                        <div class="small text-muted"><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#20c997"></span><?php echo (int) $overview['online']; ?> en ligne · <?php echo (int) ($overview['today']['pageviews'] ?? 0); ?> pages vues</div>
+                    </div></a></div>
+                    <div class="col-6 col-xl-3"><a class="text-decoration-none text-reset" href="statistiques.php?period=7"><div class="kpi-card">
+                        <div class="text-muted small fw-bold text-uppercase">Visiteurs 7 jours</div>
+                        <div class="kpi-value"><?php echo (int) ($overview['week']['visitors'] ?? 0); ?></div>
+                        <div class="small text-muted"><?php echo (int) ($overview['week']['sessions'] ?? 0); ?> sessions · <?php echo (int) ($overview['month']['visitors'] ?? 0); ?> sur 30 jours</div>
+                    </div></a></div>
+                    <div class="col-6 col-xl-3"><a class="text-decoration-none text-reset" href="messages.php"><div class="kpi-card">
+                        <div class="text-muted small fw-bold text-uppercase">Messages non lus</div>
+                        <div class="kpi-value <?php echo $overview['unread'] ? 'text-danger' : ''; ?>"><?php echo (int) $overview['unread']; ?></div>
+                        <div class="small text-muted">Formulaire de contact</div>
+                    </div></a></div>
+                    <div class="col-6 col-xl-3"><a class="text-decoration-none text-reset" href="content.php?section=documents"><div class="kpi-card">
+                        <div class="text-muted small fw-bold text-uppercase">Documents publies</div>
+                        <div class="kpi-value"><?php echo (int) $overview['docs']; ?></div>
+                        <div class="small text-muted"><?php echo (int) ($overview['month']['downloads'] ?? 0); ?> telechargements sur 30 jours</div>
+                    </div></a></div>
+                </div>
+
+                <div class="row g-4 mb-4">
+                    <div class="col-xl-5"><div class="panel-card p-4 h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Visites des 14 derniers jours</h5><a class="small" href="statistiques.php">Detail</a></div>
+                        <div class="d-flex align-items-end gap-1" style="height:120px">
+                            <?php foreach ($overview['daily'] as $day): $hgt = max(3, round(110 * $day['sessions'] / $sparkMax)); ?>
+                                <div class="flex-fill rounded-top" style="height:<?php echo $hgt; ?>px;background:<?php echo $day['sessions'] ? '#0d8bdc' : '#e3e9f1'; ?>" title="<?php echo h(date('d/m', strtotime($day['d'])) . ' : ' . $day['sessions'] . ' session(s)'); ?>"></div>
+                            <?php endforeach; ?>
+                        </div>
+                        <div class="d-flex justify-content-between small text-muted mt-1"><span><?php echo $overview['daily'] ? h(date('d/m', strtotime($overview['daily'][0]['d']))) : ''; ?></span><span>Aujourd'hui</span></div>
+                    </div></div>
+                    <div class="col-md-6 col-xl-4"><div class="panel-card p-4 h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Derniers messages</h5><a class="small" href="messages.php">Tous</a></div>
+                        <?php if (!$overview['messages']): ?><p class="small text-muted mb-0">Aucun message recu.</p><?php endif; ?>
+                        <?php foreach ($overview['messages'] as $m): ?>
+                            <a class="d-block text-decoration-none text-reset border-bottom py-2" href="messages.php?id=<?php echo (int) $m['id']; ?>">
+                                <div class="d-flex justify-content-between small"><span class="<?php echo (int) $m['is_read'] ? '' : 'fw-bold'; ?>"><?php echo h($m['name']); ?></span><span class="text-muted"><?php echo h(date('d/m H:i', strtotime($m['created_at']))); ?></span></div>
+                                <div class="small text-muted text-truncate"><?php echo h($m['subject']); ?></div>
+                            </a>
+                        <?php endforeach; ?>
+                    </div></div>
+                    <div class="col-md-6 col-xl-3"><div class="panel-card p-4 h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">Activite recente</h5><a class="small" href="journal.php">Journal</a></div>
+                        <?php if (!$overview['log']): ?><p class="small text-muted mb-0">Aucune action enregistree.</p><?php endif; ?>
+                        <?php foreach ($overview['log'] as $entry): ?>
+                            <div class="small border-bottom py-2"><span class="fw-bold"><?php echo h($entry['username'] ?: '-'); ?></span> · <?php echo h(str_replace('_', ' ', $entry['action'])); ?><div class="text-muted text-truncate"><?php echo h($entry['target'] ?: ''); ?> · <?php echo h(date('d/m H:i', strtotime($entry['created_at']))); ?></div></div>
+                        <?php endforeach; ?>
+                    </div></div>
                 </div>
 
                 <?php if ($message): ?>

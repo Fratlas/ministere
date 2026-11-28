@@ -2,6 +2,7 @@
 session_start();
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../app/models/Branch.php';
+require_once __DIR__ . '/_layout.php';
 
 if (!isset($_SESSION['admin_id'])) {
     header('Location: index.php');
@@ -21,6 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $target = $branchModel->findById((int) ($_POST['id'] ?? 0));
         if ($target && ($_POST['confirm_code'] ?? '') === $target['slug']) {
             $branchModel->delete((int) $target['id']);
+            AdminLog::record('branche', $target['code'], 'Suppression de la branche et de ses realisations');
             $message = 'Branche "' . $target['code'] . '" et ses realisations supprimees.';
         } else {
             $error = 'Suppression annulee : recopiez exactement le code de la branche pour confirmer.';
@@ -29,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = $mode === 'edit' ? (int) ($_POST['id'] ?? 0) : null;
         [$ok, $msg, $savedId] = $branchModel->save($_POST, $id);
         if ($ok) {
+            AdminLog::record('branche', trim((string) ($_POST['code'] ?? '')), $id ? 'Modification' : 'Creation');
             $message = $msg;
             if (!$id && $savedId) {
                 $created = $branchModel->findById($savedId);
@@ -71,6 +74,7 @@ $editBranch = isset($_GET['edit']) ? $branchModel->findById((int) $_GET['edit'])
             <a href="content.php?section=articles"><i class="bi bi-file-earmark-text"></i> Articles</a>
             <a href="content.php?section=documents"><i class="bi bi-file-earmark-pdf"></i> Documents</a>
             <a class="active" href="branches.php"><i class="bi bi-diagram-3"></i> Branches</a>
+            <?php echo admin_extra_nav_links(); ?>
             <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
             <hr class="border-light opacity-25">
             <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
