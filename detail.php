@@ -4,8 +4,10 @@ require_once __DIR__ . '/app/models/ContentItem.php';
 $type = strtolower((string) ($_GET['type'] ?? 'realisation'));
 $itemId = (int) ($_GET['id'] ?? 0);
 
+require_once __DIR__ . '/app/models/Branch.php';
 $allowedTypes = ['realisation', 'article', 'document', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'];
-if (!in_array($type, $allowedTypes, true)) {
+$detailBranch = Branch::isBranchType($type) ? (new Branch())->findByContentType($type) : null;
+if (!in_array($type, $allowedTypes, true) && !$detailBranch) {
     $type = 'realisation';
 }
 
@@ -30,7 +32,7 @@ $pageLabel = match ($type) {
     'realisation_dgda' => 'REALISATION DGDA',
     'realisation_dgrad' => 'REALISATION DGRAD',
     'realisation_autre' => 'AUTRE REALISATION',
-    default => 'REALISATION DGI',
+    default => $detailBranch ? 'REALISATION ' . mb_strtoupper($detailBranch['code']) : 'REALISATION DGI',
 };
 
 $listTitle = match ($type) {
@@ -39,7 +41,7 @@ $listTitle = match ($type) {
     'realisation_dgda' => 'Toutes les réalisations DGDA',
     'realisation_dgrad' => 'Toutes les réalisations DGRAD',
     'realisation_autre' => 'Toutes les autres réalisations',
-    default => 'Toutes les réalisations',
+    default => $detailBranch ? 'Toutes les réalisations ' . $detailBranch['code'] : 'Toutes les réalisations',
 };
 
 $detailIcon = $type === 'article' ? 'bi-newspaper' : 'bi-kanban';
@@ -83,7 +85,7 @@ function d_image($item) {
 
 function d_link($item, $type) {
     $itemId = (int) ($item['id'] ?? 0);
-    return 'detail.php?type=' . rawurlencode((string) $type) . ($itemId > 0 ? '&id=' . $itemId : '');
+    return '/detail.php?type=' . rawurlencode((string) $type) . ($itemId > 0 ? '&id=' . $itemId : '');
 }
 
 ob_start();

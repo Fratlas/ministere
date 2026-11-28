@@ -53,7 +53,7 @@ ob_start();
     </section>
 
     <main class="container">
-        <h2 class="section-title">Réalisations à la Direction Générale des Impôts (DGI)</h2>
+        <h2 class="section-title" id="dgi">Réalisations à la Direction Générale des Impôts (DGI)</h2>
         <div class="row g-4 dgi-grid">
             <?php if (!empty($realisations)): ?>
                 <?php foreach ($realisations as $item): ?>
@@ -68,7 +68,7 @@ ob_start();
                     }
                     $iconUrl = !empty($meta['icon_url']) ? (string) $meta['icon_url'] : '/public/images/logo_Arm blanc.png';
                     $itemId = (int) ($item['id'] ?? 0);
-                    $detailUrl = 'detail.php?type=realisation' . ($itemId > 0 ? '&id=' . $itemId : '');
+                    $detailUrl = '/detail.php?type=realisation' . ($itemId > 0 ? '&id=' . $itemId : '');
                     ?>
                     <div class="col-md-6 col-lg-4">
                         <a href="<?php echo htmlspecialchars($detailUrl); ?>" class="realisation-card">
@@ -101,7 +101,7 @@ ob_start();
                 }
                 $iconUrl = !empty($meta['icon_url']) ? (string) $meta['icon_url'] : '/public/images/logo_Arm blanc.png';
                 $itemId = (int) ($item['id'] ?? 0);
-                $detailUrl = 'detail.php?type=realisation_autre' . ($itemId > 0 ? '&id=' . $itemId : '');
+                $detailUrl = '/detail.php?type=realisation_autre' . ($itemId > 0 ? '&id=' . $itemId : '');
                 ?>
                 <div class="col-md-6 col-lg-4">
                     <a href="<?php echo htmlspecialchars($detailUrl); ?>" class="realisation-card">

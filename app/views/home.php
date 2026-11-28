@@ -73,13 +73,13 @@ function home_link($item, $type) {
             $query = [];
             parse_str($parts['query'] ?? '', $query);
             if (empty($query['id'])) {
-                return 'detail.php?type=' . rawurlencode($type) . '&id=' . rawurlencode((string) $item['id']);
+                return '/detail.php?type=' . rawurlencode($type) . '&id=' . rawurlencode((string) $item['id']);
             }
         }
         return $rawLink;
     }
-    if (!empty($item['id'])) return 'detail.php?type=' . rawurlencode($type) . '&id=' . rawurlencode((string) $item['id']);
-    return 'detail.php?type=' . rawurlencode($type);
+    if (!empty($item['id'])) return '/detail.php?type=' . rawurlencode($type) . '&id=' . rawurlencode((string) $item['id']);
+    return '/detail.php?type=' . rawurlencode($type);
 }
 
 function home_timeline_heading(array $item): string {

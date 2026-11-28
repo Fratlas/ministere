@@ -79,7 +79,7 @@ ob_start();
                     $imageUrl = dgda_image_url($item, $index, $fallbackImages);
                     $iconUrl = !empty($meta['icon_url']) ? (string) $meta['icon_url'] : '/public/images/logo_Arm blanc.png';
                     $itemId = (int) ($item['id'] ?? 0);
-                    $detailUrl = 'detail.php?type=realisation_dgda' . ($itemId > 0 ? '&id=' . $itemId : '');
+                    $detailUrl = '/detail.php?type=realisation_dgda' . ($itemId > 0 ? '&id=' . $itemId : '');
                     ?>
                     <div class="col-md-6 col-lg-4">
                         <a href="<?php echo htmlspecialchars($detailUrl, ENT_QUOTES, 'UTF-8'); ?>" class="realisation-card">

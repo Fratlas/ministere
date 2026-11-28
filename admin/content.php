@@ -3,6 +3,8 @@ session_start();
 require_once '../config/database.php';
 require_once '../app/models/ContentItem.php';
 require_once 'file_upload_handler.php';
+require_once 'upload_handler.php';
+require_once '../app/models/Branch.php';
 
 if (!isset($_SESSION['admin_id'])) {
     header('Location: index.php');
@@ -69,6 +71,23 @@ $sections = [
     ]
 ];
 
+// Branches ajoutees depuis admin/branches.php : une section chacune
+$branchModel = new Branch();
+$customBranches = $branchModel->all(false);
+foreach ($customBranches as $branchRow) {
+    $sections['branche_' . $branchRow['slug']] = [
+        'type' => Branch::contentType($branchRow['slug']),
+        'label' => 'Realisations ' . $branchRow['code'],
+        'title' => 'Gestion des realisations ' . $branchRow['code'],
+        'section_label' => 'Sous-section',
+        'badge_label' => 'Periode',
+        'order_label' => 'Ordre',
+        'help' => 'Publie sur la page ' . Branch::publicUrl($branchRow) . ((int) $branchRow['is_active'] === 1 ? '.' : ' (branche actuellement masquee).'),
+        'section_options' => [$branchRow['code'], 'Phase 1', 'Phase 2', 'Phase 3', 'Autre'],
+        'branch' => $branchRow,
+    ];
+}
+
 $documentCategories = [
     "Rapports d'Activités" => [
         'mode' => 'year',
@@ -104,6 +123,7 @@ if (!isset($sections[$sectionKey])) {
 $config = $sections[$sectionKey];
 $contentModel = new ContentItem();
 $fileUploadHandler = new FileUploadHandler();
+$imageUploadHandler = new ImageUploadHandler();
 $message = '';
 $error = '';
 
@@ -153,6 +173,18 @@ if ($postTooLarge) {
         $file_url = $_POST['file_url'];
     }
     
+    // Image envoyee depuis l'ordinateur (articles, realisations, branches)
+    $uploadedImageUrl = '';
+    if (!$error && $sectionKey !== 'documents' && isset($_FILES['image_file'])
+        && ($_FILES['image_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        $imageResult = $imageUploadHandler->handleUpload($_FILES['image_file']);
+        if ($imageResult['success']) {
+            $uploadedImageUrl = $imageResult['url'];
+        } else {
+            $error = 'Erreur lors de l\'upload de l\'image : ' . $imageResult['error'];
+        }
+    }
+
     // Un nouveau document doit avoir un fichier (ou un lien externe) pour etre telechargeable
     $isCreate = ($_POST['form_mode'] ?? 'create') !== 'edit';
     $externalLink = trim($_POST['link_url'] ?? '');
@@ -179,7 +211,7 @@ if ($postTooLarge) {
             'badge_text' => $badgeValue,
             'title' => trim($_POST['title'] ?? ''),
             'description' => trim($_POST['description'] ?? ''),
-            'image_url' => trim($_POST['image_url'] ?? ''),
+            'image_url' => $uploadedImageUrl !== '' ? $uploadedImageUrl : trim($_POST['image_url'] ?? ''),
             'link_url' => trim($_POST['link_url'] ?? ''),
             'meta_text' => ($uploadedSize > 0)
                 ? FileUploadHandler::formatFileSize($uploadedSize)
@@ -194,6 +226,9 @@ if ($postTooLarge) {
             $itemId = (int) $_POST['id'];
             // Si on édite et qu'aucun nouveau fichier n'a été uploadé, garder l'ancien
             $existing = $contentModel->getById($itemId);
+            if ($uploadedImageUrl !== '' && !empty($existing['image_url']) && $existing['image_url'] !== $uploadedImageUrl) {
+                $imageUploadHandler->deleteImage($existing['image_url']);
+            }
             if (!$file_url) {
                 $payload['file_url'] = $existing['file_url'] ?? null;
             } elseif ($uploadedSize > 0 && !empty($existing['file_url']) && $existing['file_url'] !== $file_url) {
@@ -201,14 +236,14 @@ if ($postTooLarge) {
                 $fileUploadHandler->deleteFile($existing['file_url']);
             }
             if (admin_uses_detail_page($config['type'])) {
-                $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
+                $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $itemId;
             }
             $contentModel->update($itemId, $payload);
             $message = 'Contenu mis a jour avec succes.';
         } else {
             $newId = $contentModel->create($payload);
             if ($newId && admin_uses_detail_page($config['type'])) {
-                $payload['link_url'] = 'detail.php?type=' . rawurlencode($config['type']) . '&id=' . $newId;
+                $payload['link_url'] = '/detail.php?type=' . rawurlencode($config['type']) . '&id=' . $newId;
                 $contentModel->update($newId, $payload);
             }
             $message = 'Contenu ajoute avec succes.';
@@ -237,7 +272,8 @@ function admin_detail_url($contentType, $itemId) {
 }
 
 function admin_uses_detail_page($contentType) {
-    return in_array($contentType, ['article', 'realisation', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'], true);
+    return in_array($contentType, ['article', 'realisation', 'realisation_dgda', 'realisation_dgrad', 'realisation_autre'], true)
+        || Branch::isBranchType($contentType);
 }
 
 $docEdit = [
@@ -257,7 +293,7 @@ if ($editItem && $sectionKey === 'documents') {
     }
 }
 
-$isRealisationSection = str_starts_with($sectionKey, 'realisations');
+$isRealisationSection = str_starts_with($sectionKey, 'realisations') || str_starts_with($sectionKey, 'branche_');
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -322,6 +358,10 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                 <a class="<?php echo $sectionKey === 'realisations_dgda' ? 'active' : ''; ?>" href="content.php?section=realisations_dgda"><i class="bi bi-building"></i> Realisations DGDA</a>
                 <a class="<?php echo $sectionKey === 'realisations_dgrad' ? 'active' : ''; ?>" href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a class="<?php echo $sectionKey === 'realisations_autres' ? 'active' : ''; ?>" href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
+                <?php foreach ($customBranches as $branchRow): ?>
+                    <a class="<?php echo $sectionKey === 'branche_' . $branchRow['slug'] ? 'active' : ''; ?>" href="content.php?section=branche_<?php echo h($branchRow['slug']); ?>"><i class="bi bi-diagram-2"></i> Realisations <?php echo h($branchRow['code']); ?></a>
+                <?php endforeach; ?>
+                <a href="branches.php"><i class="bi bi-diagram-3"></i> Branches</a>
                 <hr class="border-light opacity-25">
                 <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
@@ -516,13 +556,19 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                                     <?php endif; ?>
                                 </div>
 
+                                <?php if ($sectionKey !== 'documents'): ?>
                                 <div class="mb-3">
-                                    <label class="form-label">Image URL</label>
-                                    <input type="text" name="image_url" class="form-control" value="<?php echo h($editItem['image_url'] ?? ''); ?>" placeholder="<?php echo $isRealisationSection ? '/public/images/mon-image.jpg' : 'Optionnel'; ?>">
-                                    <?php if ($isRealisationSection): ?>
-                                        <small class="text-muted d-block mt-1">Image affichee sur la carte de realisation.</small>
+                                    <label class="form-label">Image</label>
+                                    <?php if (!empty($editItem['image_url'])): ?>
+                                        <div class="mb-2"><img src="<?php echo h($editItem['image_url']); ?>" alt="" style="max-height:110px;max-width:100%;border-radius:8px;object-fit:cover"></div>
                                     <?php endif; ?>
+                                    <input type="file" name="image_file" class="form-control" accept=".jpg,.jpeg,.png,.gif,.webp">
+                                    <small class="text-muted d-block mt-1">Envoyer une image depuis l'ordinateur (JPG, PNG, WEBP, max 5 MB)<?php echo $isRealisationSection ? ' — affichee sur la carte de realisation' : ''; ?>. Ou indiquer une adresse :</small>
+                                    <input type="text" name="image_url" class="form-control mt-1" value="<?php echo h($editItem['image_url'] ?? ''); ?>" placeholder="/public/images/mon-image.jpg">
                                 </div>
+                                <?php else: ?>
+                                    <input type="hidden" name="image_url" value="<?php echo h($editItem['image_url'] ?? ''); ?>">
+                                <?php endif; ?>
 
                                 <?php if (admin_uses_detail_page($config['type'])): ?>
                                     <?php if (!empty($editItem['id'])): ?>

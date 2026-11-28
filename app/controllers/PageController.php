@@ -57,6 +57,24 @@ class PageController {
         require_once __DIR__ . '/../views/realisations_dgrad.php';
     }
 
+    public function realisationsBranche($slug) {
+        require_once __DIR__ . '/../../config/database.php';
+        require_once __DIR__ . '/../models/ContentItem.php';
+        require_once __DIR__ . '/../models/Branch.php';
+
+        $branch = (new Branch())->findBySlug($slug);
+        if (!$branch) {
+            http_response_code(404);
+            $title = 'Page introuvable - Ministere des Finances';
+            $content = '<div class="container py-5 text-center"><h1 class="fw-bold">Page introuvable</h1><p>Cette branche n\'existe pas ou n\'est pas publiee.</p><a class="btn btn-primary" href="/realisations">Voir les réalisations</a></div>';
+            require __DIR__ . '/../views/layout.php';
+            return;
+        }
+
+        $realisations = (new ContentItem())->getAllByType(Branch::contentType($branch['slug']));
+        require_once __DIR__ . '/../views/realisations_branche.php';
+    }
+
     public function documents() {
         $staticView = __DIR__ . '/../../documents.html';
         if (is_file($staticView)) {
