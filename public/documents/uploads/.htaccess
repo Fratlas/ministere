@@ -1,0 +1,14 @@
+# Fichiers envoyes depuis l'admin : servis tels quels, jamais executes
+Options -Indexes
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<FilesMatch "\.(php|php\d|phtml|phar|pl|py|cgi|sh)$">
+    Require all denied
+</FilesMatch>
+AddType application/pdf .pdf
+AddType application/vnd.openxmlformats-officedocument.wordprocessingml.document .docx
+AddType application/vnd.openxmlformats-officedocument.spreadsheetml.sheet .xlsx
+AddType application/msword .doc
+AddType application/vnd.ms-excel .xls
+AddType application/zip .zip

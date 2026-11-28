@@ -124,12 +124,23 @@ if (isset($_GET['delete'])) {
     }
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$postTooLarge = $_SERVER['REQUEST_METHOD'] === 'POST'
+    && empty($_POST) && empty($_FILES)
+    && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0;
+
+if ($postTooLarge) {
+    $error = 'Le fichier envoye est trop volumineux pour le serveur (limite actuelle : '
+        . FileUploadHandler::formatFileSize(FileUploadHandler::serverLimitBytes())
+        . '). Rien n\'a ete enregistre. Reduisez le PDF ou augmentez post_max_size et upload_max_filesize dans hPanel > PHP.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $file_url = '';
     $uploadedSize = 0;
-    
+    $hasFileField = $sectionKey === 'documents'
+        && isset($_FILES['document_file'])
+        && ($_FILES['document_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+
     // Traiter l'upload de fichier si présent et c'est la section documents
-    if ($sectionKey === 'documents' && isset($_FILES['document_file']) && $_FILES['document_file']['size'] > 0) {
+    if ($hasFileField) {
         $upload_result = $fileUploadHandler->handleUpload($_FILES['document_file']);
         if ($upload_result['success']) {
             $file_url = $upload_result['url'];
@@ -142,6 +153,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $file_url = $_POST['file_url'];
     }
     
+    // Un nouveau document doit avoir un fichier (ou un lien externe) pour etre telechargeable
+    $isCreate = ($_POST['form_mode'] ?? 'create') !== 'edit';
+    $externalLink = trim($_POST['link_url'] ?? '');
+    if (!$error && $sectionKey === 'documents' && $isCreate && !$file_url && ($externalLink === '' || $externalLink === '#')) {
+        $error = 'Veuillez choisir le fichier PDF a telecharger (ou indiquer un lien URL).';
+    }
+
     if (!$error) {
         $sectionValue = trim($_POST['section_key'] ?? '');
         $badgeValue = trim($_POST['badge_text'] ?? '');
@@ -200,6 +218,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $items = $contentModel->getAllByType($config['type'], false);
 $editItem = null;
+$maxUploadBytes = $fileUploadHandler->maxBytes();
+$uploadDirOk = $fileUploadHandler->uploadDirIsWritable();
 
 if (isset($_GET['edit'])) {
     $candidate = $contentModel->getById((int) $_GET['edit']);
@@ -303,6 +323,7 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                 <a class="<?php echo $sectionKey === 'realisations_dgrad' ? 'active' : ''; ?>" href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a class="<?php echo $sectionKey === 'realisations_autres' ? 'active' : ''; ?>" href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <hr class="border-light opacity-25">
+                <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 
@@ -542,8 +563,12 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
 
                                     <div class="mb-3">
                                         <label class="form-label">Fichier a telecharger</label>
-                                        <input type="file" name="document_file" class="form-control" accept=".pdf,.xlsx,.xls,.docx,.doc,.zip">
-                                        <small class="text-muted d-block mt-2">Formats acceptes: PDF, Excel, Word, ZIP (max 50MB)</small>
+                                        <input type="file" name="document_file" id="documentFile" class="form-control" accept=".pdf,.xlsx,.xls,.docx,.doc,.zip" data-max-bytes="<?php echo (int) $maxUploadBytes; ?>" <?php echo empty($editItem['file_url']) ? 'required' : ''; ?>>
+                                        <small class="text-muted d-block mt-2">Formats acceptes : PDF, Excel, Word, ZIP (max <?php echo h(FileUploadHandler::formatFileSize($maxUploadBytes)); ?> sur ce serveur)</small>
+                                        <div class="text-danger small mt-1" id="documentFileError" hidden></div>
+                                        <?php if (!$uploadDirOk): ?>
+                                            <div class="alert alert-warning mt-2 mb-0 small">Le dossier <code>public/documents/uploads</code> n'est pas accessible en ecriture : les fichiers ne pourront pas etre enregistres. Verifiez ses droits (755) dans le gestionnaire de fichiers Hostinger.</div>
+                                        <?php endif; ?>
                                         <?php if (!empty($editItem['file_url'])): ?>
                                             <div class="alert alert-info mt-2 mb-0">
                                                 <small>Fichier actuel: 
@@ -638,6 +663,43 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
 
             picker.addEventListener('change', refreshDocFields);
             refreshDocFields();
+
+            // Taille et remplissage automatique avant l'envoi
+            const fileInput = document.getElementById('documentFile');
+            const fileError = document.getElementById('documentFileError');
+            const sizeInput = document.querySelector('input[name="meta_text"]');
+            const iconSelect = document.querySelector('select[name="icon_class"]');
+            const titleInput = document.querySelector('input[name="title"]');
+            function humanSize(bytes) {
+                const units = ['B', 'KB', 'MB', 'GB'];
+                let i = 0; let n = bytes;
+                while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+                return (Math.round(n * 10) / 10) + ' ' + units[i];
+            }
+            if (fileInput) {
+                fileInput.addEventListener('change', () => {
+                    const file = fileInput.files && fileInput.files[0];
+                    const max = Number(fileInput.dataset.maxBytes || 0);
+                    fileError.hidden = true;
+                    fileInput.setCustomValidity('');
+                    if (!file) return;
+                    if (max && file.size > max) {
+                        const msg = 'Ce fichier fait ' + humanSize(file.size) + ' : la limite du serveur est ' + humanSize(max) + '.';
+                        fileError.textContent = msg;
+                        fileError.hidden = false;
+                        fileInput.setCustomValidity(msg);
+                        return;
+                    }
+                    if (sizeInput) sizeInput.value = humanSize(file.size);
+                    const ext = (file.name.split('.').pop() || '').toLowerCase();
+                    if (iconSelect) {
+                        iconSelect.value = ext === 'pdf' ? 'pdf' : (['xls', 'xlsx'].includes(ext) ? 'excel' : (['doc', 'docx'].includes(ext) ? 'word' : 'file'));
+                    }
+                    if (titleInput && !titleInput.value.trim()) {
+                        titleInput.value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+                    }
+                });
+            }
         })();
     </script>
     <?php endif; ?>

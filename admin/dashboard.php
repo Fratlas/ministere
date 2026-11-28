@@ -417,6 +417,7 @@ $displayProjects = $projects;
                 <a href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <hr class="border-light opacity-25 my-4">
+                <a href="diagnostic.php"><i class="bi bi-activity"></i> Diagnostic</a>
                 <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 

@@ -5,16 +5,54 @@
  */
 
 class FileUploadHandler {
-    private $upload_dir = __DIR__ . '/../public/documents/uploads';
+    private $upload_dir = '';
     private $max_file_size = 50 * 1024 * 1024; // 50MB
     private $allowed_extensions = ['pdf', 'xlsx', 'xls', 'docx', 'doc', 'zip'];
     private $base_url = '/public/documents/uploads';
 
     public function __construct() {
+        $this->upload_dir = dirname(__DIR__) . '/public/documents/uploads';
         // Créer le répertoire s'il n'existe pas
         if (!is_dir($this->upload_dir)) {
-            mkdir($this->upload_dir, 0755, true);
+            @mkdir($this->upload_dir, 0755, true);
         }
+    }
+
+    /**
+     * Limite reelle d'upload du serveur (min de upload_max_filesize et post_max_size)
+     */
+    public static function iniToBytes($value) {
+        $value = trim((string) $value);
+        if ($value === '') return 0;
+        $unit = strtolower(substr($value, -1));
+        $number = (float) $value;
+        switch ($unit) {
+            case 'g': $number *= 1024;
+            case 'm': $number *= 1024;
+            case 'k': $number *= 1024;
+        }
+        return (int) $number;
+    }
+
+    public static function serverLimitBytes() {
+        $limits = array_filter([
+            self::iniToBytes(ini_get('upload_max_filesize')),
+            self::iniToBytes(ini_get('post_max_size')),
+        ]);
+        return $limits ? min($limits) : 0;
+    }
+
+    public function maxBytes() {
+        $server = self::serverLimitBytes();
+        return $server > 0 ? min($server, $this->max_file_size) : $this->max_file_size;
+    }
+
+    public function uploadDirIsWritable() {
+        return is_dir($this->upload_dir) && is_writable($this->upload_dir);
+    }
+
+    public function getUploadDir() {
+        return $this->upload_dir;
     }
 
     /**
@@ -24,19 +62,25 @@ class FileUploadHandler {
      * @return array ['success' => bool, 'url' => string, 'filename' => string, 'error' => string]
      */
     public function handleUpload($file) {
+        // Vérifier les erreurs d'upload EN PREMIER (sinon un fichier trop gros passe inapercu)
+        $errorCode = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+        if ($errorCode !== UPLOAD_ERR_OK) {
+            return ['success' => false, 'error' => $this->getUploadError($errorCode)];
+        }
+
         // Vérifier si le fichier a été uploadé
         if (!isset($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
             return ['success' => false, 'error' => 'Aucun fichier uploadé'];
         }
 
-        // Vérifier les erreurs d'upload
-        if ($file['error'] !== UPLOAD_ERR_OK) {
-            return ['success' => false, 'error' => $this->getUploadError($file['error'])];
+        // Vérifier la taille du fichier
+        if ($file['size'] > $this->maxBytes()) {
+            return ['success' => false, 'error' => 'Le fichier dépasse la taille limite de ' . self::formatFileSize($this->maxBytes())];
         }
 
-        // Vérifier la taille du fichier
-        if ($file['size'] > $this->max_file_size) {
-            return ['success' => false, 'error' => 'Le fichier dépasse la taille limite de 50MB'];
+        // Vérifier le dossier de destination
+        if (!$this->uploadDirIsWritable()) {
+            return ['success' => false, 'error' => 'Le dossier public/documents/uploads n\'existe pas ou n\'est pas accessible en écriture sur le serveur (droits 755 requis).'];
         }
 
         // Vérifier l'extension
@@ -50,21 +94,7 @@ class FileUploadHandler {
         $filepath = $this->upload_dir . '/' . $filename;
 
         // Vérifier le type MIME selon l'extension
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mime_type = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
-
-        // MIME types autorisés par extension
-        $allowed_mimes = [
-            'pdf' => ['application/pdf'],
-            'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-            'xls' => ['application/vnd.ms-excel', 'application/x-msexcel'],
-            'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-            'doc' => ['application/msword', 'application/x-msword'],
-            'zip' => ['application/zip', 'application/x-zip-compressed']
-        ];
-
-        if (isset($allowed_mimes[$ext]) && !in_array($mime_type, $allowed_mimes[$ext])) {
+        if (!$this->contentMatchesExtension($file['tmp_name'], $ext)) {
             return ['success' => false, 'error' => 'Le fichier n\'est pas un ' . strtoupper($ext) . ' valide'];
         }
 
@@ -81,6 +111,44 @@ class FileUploadHandler {
             'filename' => pathinfo($file['name'], PATHINFO_FILENAME),
             'size' => $file['size']
         ];
+    }
+
+    /**
+     * Verifie le contenu reel du fichier (signature + MIME si finfo est disponible)
+     */
+    private function contentMatchesExtension($path, $ext) {
+        $head = (string) @file_get_contents($path, false, null, 0, 1024);
+
+        // Signatures binaires : fiables meme si l'extension fileinfo est absente
+        $isPdf = strpos($head, '%PDF') !== false;
+        $isZip = strncmp($head, "PK\x03\x04", 4) === 0;          // docx, xlsx, zip
+        $isOle = strncmp($head, "\xD0\xCF\x11\xE0", 4) === 0;   // doc, xls
+
+        switch ($ext) {
+            case 'pdf':
+                return $isPdf;
+            case 'docx':
+            case 'xlsx':
+            case 'zip':
+                return $isZip;
+            case 'doc':
+            case 'xls':
+                if ($isOle) return true;
+                break;
+        }
+
+        if (function_exists('finfo_open')) {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            $mime = $finfo ? finfo_file($finfo, $path) : '';
+            if ($finfo) finfo_close($finfo);
+            $allowed = [
+                'xls' => ['application/vnd.ms-excel', 'application/x-msexcel', 'application/octet-stream', 'application/CDFV2'],
+                'doc' => ['application/msword', 'application/x-msword', 'application/octet-stream', 'application/CDFV2'],
+            ];
+            return isset($allowed[$ext]) && in_array($mime, $allowed[$ext], true);
+        }
+
+        return false;
     }
 
     /**
@@ -125,7 +193,7 @@ class FileUploadHandler {
      */
     private function getUploadError($code) {
         $errors = [
-            UPLOAD_ERR_INI_SIZE => 'Le fichier dépasse la limite du serveur',
+            UPLOAD_ERR_INI_SIZE => 'Le fichier dépasse la limite du serveur (' . ini_get('upload_max_filesize') . '). Réduisez le PDF ou augmentez upload_max_filesize dans hPanel > PHP.',
             UPLOAD_ERR_FORM_SIZE => 'Le fichier dépasse la limite du formulaire',
             UPLOAD_ERR_PARTIAL => 'L\'upload a été interrompu',
             UPLOAD_ERR_NO_FILE => 'Aucun fichier n\'a été uploadé',
