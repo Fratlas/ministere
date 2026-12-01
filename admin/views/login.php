@@ -493,12 +493,6 @@ $pageTitle = 'Admin - Ministère des Finances';
                             </button>
                         </form>
 
-                        <div class="info-text">
-                            <p><strong>Accès de test :</strong></p>
-                            <p>Utilisateur: <code>admin</code></p>
-                            <p>Mot de passe: <code>admin123</code></p>
-                        </div>
-
                         <div class="login-footer-note">
                             Besoin d'aide ? Vérifiez la base de données ou revenez à la page publique du site.
                         </div>

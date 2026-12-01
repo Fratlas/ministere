@@ -1,13 +1,10 @@
 <?php
-session_start();
+require_once __DIR__ . '/auth.php';
 require_once '../config/database.php';
 require_once '../app/models/ContentItem.php';
 require_once 'file_upload_handler.php';
 
-if (!isset($_SESSION['admin_id'])) {
-    header('Location: index.php');
-    exit;
-}
+require_admin();
 
 $sections = [
     'articles' => [
@@ -296,7 +293,8 @@ $isRealisationSection = str_starts_with($sectionKey, 'realisations');
                 <a class="<?php echo $sectionKey === 'realisations_dgrad' ? 'active' : ''; ?>" href="content.php?section=realisations_dgrad"><i class="bi bi-bank"></i> Realisations DGRAD</a>
                 <a class="<?php echo $sectionKey === 'realisations_autres' ? 'active' : ''; ?>" href="content.php?section=realisations_autres"><i class="bi bi-collection"></i> Autres realisations</a>
                 <hr class="border-light opacity-25">
-                <a href="index.php?logout"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
+                <a href="users.php"><i class="bi bi-people"></i> Administrateurs</a>
+                <a href="logout.php"><i class="bi bi-box-arrow-right"></i> Deconnexion</a>
             </div>
 
             <div class="col-lg-9 col-xl-10 content-shell">
